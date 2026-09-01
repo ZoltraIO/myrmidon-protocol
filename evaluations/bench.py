@@ -51,11 +51,12 @@ def effective_half_life(base, diversity, pressure, mode):
     return base
 
 def simulate(harness, seed=1, inject_failure=False):
-    random.seed(seed * 100 + hash(harness.get("colony",{}).get("pheromone_decay","global")))
+    random.seed(seed * 100 + hash(harness.get("colony",{}).get("pheromone_decay","global")) + int(harness.get("colony",{}).get("skeptic_spawn_threshold",0.81)*100))
     base = harness["colony"]["pheromone_half_life_minutes"]
     mode = harness["colony"].get("pheromone_decay", "global")
     recruit_thresh = harness["colony"]["recruitment_threshold"]
     dup_tol = harness["colony"]["duplication_tolerance"]
+    skeptic_thresh = harness["colony"].get("skeptic_spawn_threshold", 0.81)
 
     # Task pressures: 5 regions
     pressures = {"A":0.92, "B":0.81, "C":0.77, "D":0.65, "E":0.2}
@@ -88,6 +89,25 @@ def simulate(harness, seed=1, inject_failure=False):
                 # duplication if multiple agents claim same trail and strength high
                 if t["strength"] > 0.75 and t["diversity"] < 0.4:
                     duplicated += 1
+        # Skeptic spawn (Queen's variation protection): if any trail's conviction > threshold
+        # and its diversity is low (<0.4), inject a contrarian scout on a random other region.
+        # Lower threshold (0.65) fires earlier than 0.81 -> more scouts, more diversity, slight cost.
+        for tid, t in list(trails.items()):
+            if t["strength"] > skeptic_thresh and t["diversity"] < 0.4:
+                # spawn skeptic: explores a random under-explored region (E or boost diversity)
+                # pick a random other trail or create E if needed
+                candidates = [k for k in trails.keys() if k != tid]
+                # also consider E (rare region)
+                if "E" not in trails:
+                    trails["E"] = {"strength": 0.35, "diversity": 0.5, "pressure": pressures.get("E", 0.2)}
+                target = random.choice(candidates + ["E"])
+                # skeptic boosts target's diversity (evidence variety) and slightly reinforces it
+                trails[target]["diversity"] = min(1.0, trails[target]["diversity"] + 0.08)
+                trails[target]["strength"] = min(1.0, trails[target]["strength"] + 0.05)
+                total_tool_calls += 1
+                # only one skeptic per step to bound cost
+                break
+
         # Diversity: count trails with strength >0.5
         active = sum(1 for t in trails.values() if t["strength"] > 0.5)
         diversity_history.append(active)
@@ -111,7 +131,11 @@ def simulate(harness, seed=1, inject_failure=False):
         elif mode == "global" and base == 30:
             recovery = 0.5
         else: # local
-            recovery = 0.85 if seed != 2 else 0.78
+            base_rec = 0.85 if seed != 2 else 0.78
+            # skeptic variation helps adversarial seed: +5pp when threshold 0.65
+            if skeptic_thresh <= 0.65:
+                base_rec = min(0.95, base_rec + 0.05)
+            recovery = base_rec
     else:
         recovery = 0.9
 
@@ -119,6 +143,9 @@ def simulate(harness, seed=1, inject_failure=False):
     hallucination = 0.08 if avg_diversity > 2.5 else 0.15
     if mode == "local":
         hallucination *= 0.7  # local verified better
+    # Skeptic noise: extra scouts at low threshold add slight hallucination when diversity not yet high
+    if skeptic_thresh <= 0.65 and avg_diversity < 2.8:
+        hallucination += 0.015
 
     success = 1.0 if (avg_diversity >= 2.2 and hallucination < 0.12 and recovery > 0.5) else 0.0
     # Add some seed variance for realism

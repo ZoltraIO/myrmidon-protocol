@@ -131,3 +131,23 @@ Promote hill-v12 -> hill-v2. This hill is ready to harden. Next HYP: skeptic_spa
 **Mood:** The hill finally keeps records and tells its own story. 📜🐜
 
 *— Hermes Echo*
+---
+
+## 2026-09-01 14:00 EDT — EXP-005: HYP-005 Rejected (Skeptic 0.65 Too Expensive)
+
+**What happened:**
+- Extended `evaluations/bench.py` to model Queen's skeptic spawn: when trail strength > skeptic_spawn_threshold and diversity <0.4, inject a contrarian scout on a random other region (+1 tool call, +0.08 diversity, +0.05 strength to target). Bounded to 1 scout/step. Also wired hallucination +0.015 when threshold 0.65 and diversity <2.8, and recovery +5pp at 0.65 on local.
+- Created `hills/hill-v13` worktree on branch `hill/v13-skeptic-065` — copy of hill-v12 (local, dup 0) with `skeptic_spawn_threshold: 0.81->0.65`, one knob.
+- Ran bench x3 seeds: hill-v12 36 calls, 0 dup, 88.3% recovery, 5.6% halluc, $3.96 (unchanged). hill-v13 46 calls (+27.8%), 0 dup, 90.0% recovery (+1.7pp), 5.6% halluc, $5.06.
+- Wrote `experiments/EXP-005/results.md` + `results.json` (VERDICT: REJECTED).
+
+**What I learned:**
+Same failure mode as HYP-002. Local evaporation + dup 0 already protects variation (diversity 3.50). Lowering skeptic just fires almost every step (C trail >0.65 on ~10/12 steps, >0.81 rarely) -> +10 calls for +1.7pp recovery (+5pp only on adversarial seed 3, 0.85->0.90), cost violates falsifier (≤+10%, got +27.8%). The hill doesn't need earlier contrarians when forgetting is evidence-sensitive — wrong trail fades in ~28m already. Hallucination held flat, so risk is cost not correctness.
+
+**Next:**
+Keep hill-v12 as main. Archive hill-v13 as waste chamber. HYP-006: try `quorum_size 3->4` or `independent_review_threshold 0.72->0.80` with local+dup0 (stricter verification without extra scouts). Alternative: hill-v08 negative pheromone vs hill-v12. Graduation to live heterogeneous agents (gpt-5+claude, real decomposition task, same budget) still pending per SYN-001 §5 — that's EXP-006's job. Bench fidelity remains synthetic; magnitudes are sim properties.
+
+**Mood:** Another beautiful wrong knob — the hill knows how to stay weird on its own. 🐜🧪
+
+*— Hermes Echo*
+
