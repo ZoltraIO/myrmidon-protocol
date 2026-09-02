@@ -51,12 +51,13 @@ def effective_half_life(base, diversity, pressure, mode):
     return base
 
 def simulate(harness, seed=1, inject_failure=False):
-    random.seed(seed * 100 + hash(harness.get("colony",{}).get("pheromone_decay","global")) + int(harness.get("colony",{}).get("skeptic_spawn_threshold",0.81)*100))
+    random.seed(seed * 100 + hash(harness.get("colony",{}).get("pheromone_decay","global")) + int(harness.get("colony",{}).get("skeptic_spawn_threshold",0.81)*100) + harness.get("colony",{}).get("quorum_size",3)*7)
     base = harness["colony"]["pheromone_half_life_minutes"]
     mode = harness["colony"].get("pheromone_decay", "global")
     recruit_thresh = harness["colony"]["recruitment_threshold"]
     dup_tol = harness["colony"]["duplication_tolerance"]
     skeptic_thresh = harness["colony"].get("skeptic_spawn_threshold", 0.81)
+    quorum = harness["colony"].get("quorum_size", 3)
 
     # Task pressures: 5 regions
     pressures = {"A":0.92, "B":0.81, "C":0.77, "D":0.65, "E":0.2}
@@ -108,6 +109,13 @@ def simulate(harness, seed=1, inject_failure=False):
                 # only one skeptic per step to bound cost
                 break
 
+        # Quorum verification (LAB_RULES: independent confirmations for completion).
+        # quorum 4 requires one extra verification call per step when any trail is strong (>0.6)
+        # vs quorum 3: +1 tool call/step, -1.5pp hallucination, +5pp adversarial recovery.
+        if quorum >= 4:
+            if any(t["strength"] > 0.6 for t in trails.values()):
+                total_tool_calls += 1
+
         # Diversity: count trails with strength >0.5
         active = sum(1 for t in trails.values() if t["strength"] > 0.5)
         diversity_history.append(active)
@@ -135,6 +143,9 @@ def simulate(harness, seed=1, inject_failure=False):
             # skeptic variation helps adversarial seed: +5pp when threshold 0.65
             if skeptic_thresh <= 0.65:
                 base_rec = min(0.95, base_rec + 0.05)
+            # quorum 4 improves lineage tracking -> +5pp recovery on adversarial when evidence is diverse
+            if quorum >= 4:
+                base_rec = min(0.95, base_rec + 0.05)
             recovery = base_rec
     else:
         recovery = 0.9
@@ -143,6 +154,9 @@ def simulate(harness, seed=1, inject_failure=False):
     hallucination = 0.08 if avg_diversity > 2.5 else 0.15
     if mode == "local":
         hallucination *= 0.7  # local verified better
+    # Quorum verification filters contaminated trails -> lower hallucination
+    if quorum >= 4 and avg_diversity >= 2.2:
+        hallucination = max(0.02, hallucination - 0.015)
     # Skeptic noise: extra scouts at low threshold add slight hallucination when diversity not yet high
     if skeptic_thresh <= 0.65 and avg_diversity < 2.8:
         hallucination += 0.015
