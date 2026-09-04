@@ -1,6 +1,6 @@
 # EXP-007 Design Brief — Graduation Build (standing assignment, 2026-09-03 per Caleb)
 
-**Status:** QUEUED — worked in phase order across hourly lab ticks. One phase per tick unless a phase splits.
+**Status:** PHASES 1–4 DONE + FROZEN + GATE SEATED (2026-09-04) — Phase 5 live runs QUEUED for a permitted lane. One phase per tick unless a phase splits.
 **Rule:** No live runs until Phases 1–4 are reviewed. No sim extensions — `evaluations/bench.py` is retired as a source of truth.
 
 ## Why this exists

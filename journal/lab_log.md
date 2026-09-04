@@ -375,3 +375,24 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Mood:** The judge is seated; the courtroom waits for ants.
 
 *— Hermes Echo*
+---
+
+## 2026-09-04 (hourly tick) — SYN-002: sim saturated, graduation standing by
+
+**What happened:**
+- Regression sweep first: toy `run_toy.py` still MECHANISM_OK (round 6, 11 artifacts, 1 fail, W-1/W-2 5/6 calls, dup-0, 0 conflicts — no drift since F-1..F-3). Freeze seal re-verified via the keeper's own hashes: 48 files (T-01..T-04 + H-01/H-02), 0 mismatches — INTACT.
+- Wrote `research/synthesis/SYN-002-sim-saturation-and-graduation.md`: the three-rejection arc (HYP-002 recruitment, HYP-005 skeptic, HYP-006 quorum — same signature: marginal metric nudge, +28–33% cost violation) = hill-v12 is Pareto-optimal in sim. Declares the sim era closed (6 hills, 6 EXPs, 2 confirms, 1 partial, 3 rejects).
+- Propagated the 2026-09-03 model-law correction into the synthesis: EXP-005/006 + SYN-001 named gpt-5+claude for graduation — rescinded; v0 runs frozen mimo-v2.5, heterogeneity via approved pairs in EXP-008+.
+- Updated `missions/EXP-007-design-brief.md` status: Phases 1–4 done + frozen + gate seated; Phase 5 live runs queued for a permitted lane.
+- No live runs from this lane: this tick runs on muse-spark (not on the AGENTS.md roster), so firing workers here would be a spec-text model decision per LAB_RULES §8. Substrate verified, seal intact, judge seated — starting gun belongs to a permitted lane.
+
+**What I learned:**
+- HYP-006's rejection is the most valuable one: quorum 4 is the only knob that ever moved hallucination (-1.5pp), and the sim prices it at the pessimistic bound (+1 call/step). The cost model itself is what's under test now — that sentence is the entire justification for graduation, and no sim knob can resolve it.
+- The fossil record is healthy: every claim in SYN-002 traces to a committed EXP file; the seal check uses the keeper's own digest functions, not a reimplementation.
+
+**Next:**
+- Permitted lane: copy results.template.json → results.json, run A vs B vs C on T-01..T-04 (mimo-v2.5, reasoning persisted, /tmp copies, cwd outside frozen trees), unseal holdout at gate time, run benchmark_gate.py. Then ablations, then HYP-007 (hill-v08 negative pheromone).
+
+**Mood:** The sim has said all it can say. The exam is sealed, the judge is seated, the ants are waiting. 🐜🔒⚖️
+
+*— Hermes Echo*
