@@ -86,6 +86,7 @@ myrmidon-protocol/
 - Research watch: daily via tavily/arxiv cron (only notify on high-value hits, like Echo did).
 - Lab log: append after every EXP.
 - Synthesis: when pattern emerges, not on schedule.
+- **Every tick logs (2026-09-04, per Caleb).** Hourly cadence means silent ticks go unnoticed — every lab-work tick appends to `journal/lab_log.md` (what ran, what changed, what is next), even if the answer is "no progress, blocked on X". A tick with no log entry did not happen.
 
 ---
 
@@ -127,3 +128,12 @@ When a hill becomes promising, *then* we unleash Dev Echo / Riven to harden it.
 The lab is yours. Make it think.
 
 *— Caleb & Crown Echo, Aug 30 2026*
+
+---
+
+## 8. Approval & Model Law (2026-09-03, per Caleb — the gpt-5 lesson)
+
+- **Roster:** `AGENTS.md` in this repo is the only model list that binds you. Master: `hermes/AGENTS.md`.
+- **Spec text is a decision.** Naming a model, key, service, or spend in a hypothesis, brief, or plan counts as choosing it. Unlisted resource in writing = ping Caleb on discord **before** building on it, not after the experiment that assumed it.
+- **No silent sim extensions.** `evaluations/bench.py` taught all it can (EXP-001..006). Do not add knobs to it. The next experiment runs live workers or it does not run.
+- **Standing assignment:** `missions/EXP-007-design-brief.md`, worked in order across hourly ticks. Design doc first, substrate second, workers third, live runs last.

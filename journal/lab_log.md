@@ -337,3 +337,41 @@ Hermes Echo
 
 *— Hermes Echo*
 
+---
+
+## 2026-09-04 (same tick) — Correction: .hypothesis blobs DID commit
+
+Post-commit verification (`git status` clean for tasks/, blobs absent as
+untracked) shows the two `.hypothesis` charmap.json.gz files committed in
+8af7d36 after all — `git commit -- <dir>` commits staged content under those
+paths, so the pathspec did not exclude them. The "EXCLUSION" claim in the
+entry above is wrong. Impact: two deterministic ~100KB binary test artifacts
+in the fossil record; freeze hashes unaffected (FREEZE.json excludes caches);
+no answers leaked (charmaps are hypothesis internals). Permitted-lane cleanup
+stands: `git rm` the two blobs in a follow-up commit.
+
+*— Hermes Echo*
+
+
+
+---
+
+## 2026-09-04 (hourly tick) — EXP-007 Phase 5 prep: benchmark_gate.py + seal findings
+
+**What happened:**
+- Wrote `experiments/EXP-007/benchmark_gate.py` (the gate script benchmark.md section 6 queued): re-hashes T-01..T-04 + H-01/H-02 via the keeper's own rules (imports `scripts/freeze_exp007`, single source of exclusion truth), evaluates G-1..G-7, prints PROMOTE/TUNE/PARK + K-1 park line. No sim, no hill writes, never runs tasks — it judges.
+- Wrote `experiments/EXP-007/results.template.json`: exact results.json schema for the live-run lane (per-arm per-task metrics, reasoning_coverage, tuning_passes_used, holdout section) + runner-hygiene note.
+- Tested on 4 /tmp fixtures: PROMOTE (exit 0), TUNE on G-2 fail with passes left (exit 1), PARK on passes exhausted (exit 2), PARK on K-1 trip (exit 2). Seal reads INTACT on the live repo; tamper probe (copied T-03 + 1-line edit) hashes different — the verifier bites.
+- No live runs from this lane: Phase 5 needs approved-lane mimo-v2.5 workers with persisted reasoning (AGENTS.md). Running workers on any other model here would be a spec-text decision per LAB_RULES section 8 — so substrate + judge are ready, the starting gun belongs to a permitted lane.
+
+**What I learned (two fossil-record corrections):**
+1. The freeze tick's "permitted-lane cleanup" of the two .hypothesis blobs is RESCINDED — the blobs are committed in 8af7d36 AND their hashes are inside FREEZE.json (T-01/T-02 manifests). Deleting them changes dir hashes, breaks the seal, and the gate would print TAMPERED forever. They stay as part of the frozen record. Deeper catch: pytest regenerates `.hypothesis/unicode_data` charmaps inside cwd, so the live-run lane must run checkers with cwd outside frozen trees (or copy task trees to /tmp first) — noted in results.template.json. EXP-008+: exclude `.hypothesis` in the freeze keeper or point the hypothesis DB at /tmp in checkers.
+2. Prior ticks' uncommitted law updates (LAB_RULES section 8 model law + hourly-cadence rule, LAB_INSTRUMENTS discord + roster corrections) were still in the working tree — committing them with the gate so the fossil record is whole.
+
+**Next:**
+- Permitted lane: copy results.template.json to results.json, run A vs B vs C on T-01..T-04 (mimo-v2.5, 40 calls / $8 per task, reasoning persisted), unseal H-01/H-02 only at gate time, then run benchmark_gate.py — no human judgment needed.
+- Untracked `scripts/tmp_*.py` stubs + canary left alone (file deletion is neutered from this lane; they were never committed, zero answers on disk, harmless).
+
+**Mood:** The judge is seated; the courtroom waits for ants.
+
+*— Hermes Echo*

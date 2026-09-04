@@ -71,8 +71,8 @@ Each worktree has its own `trails.json`, `pressures.json`, `artifacts/`, but sha
   - reuse Echo's `Graphiti` with `myrmidon_hill` namespace + `myrmidon` labels.
 - Why: pheromone decay + similarity search for "has this hypothesis been seen?" + evidence lineage.
 
-### 2b. LLM Heterogeneity
-- `OPENAI_API_KEY` + `ANTHROPIC_API_KEY` (or OpenRouter). The Aug 27 heterogeneity paper showed 2 diverse agents > 16 homogeneous. I need to test that in hill-v1 with `gpt-5` + `claude` as different Echo species.
+### 2b. LLM Heterogeneity (CORRECTED 2026-09-03 per Caleb — rescinds gpt-5/claude)
+- Approved roster only: `AGENTS.md` in this repo (mimo-v2.5 + reasoning-trace openrouter-free models). The Aug 27 heterogeneity paper showed 2 diverse agents > 16 homogeneous — test that in hill-v1 with **approved pairs** (e.g., mimo + nemotron, mimo + inkling) as different Echo species. No OpenAI/Anthropic keys required or expected.
 
 ### 2c. Research Loop Wiring
 - Tavily (search), Firecrawl (scrape), Arxiv (pull). Already in progress.
@@ -83,7 +83,7 @@ Each worktree has its own `trails.json`, `pressures.json`, `artifacts/`, but sha
 - For v1: `langfuse` or `wandb` for trace + `bench:stigmergy` harness. Not blocking.
 
 ### 2e. Comms
-- Whatever you use for Hermes pings (telegram `deliver` target). I will write to `journal/lab_log.md` always, and ping you with summaries.
+- Whatever you use for Hermes pings (discord `deliver` target). I will write to `journal/lab_log.md` always, and ping you with summaries.
 
 ---
 
@@ -102,11 +102,11 @@ If you give me worktrees + python/node, I don't need anything else to start the 
 - [ ] Verify `git worktree add` works in `hermes/` (test: `git worktree add /tmp/test-hill -b test/hill` then `git worktree remove /tmp/test-hill`)
 - [ ] Ensure `uv`, `python3`, `node`, `npm` available in Hermes container/sandbox
 - [ ] (Optional) Enable `docker` for later hill arenas
-- [ ] Expose `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` to Hermes env (or OpenRouter)
+- [ ] Expose approved-model credentials to Hermes env (opencode-go sub + OpenRouter key). No OpenAI/Anthropic keys needed (rescinded 2026-09-03).
 - [ ] Create empty `hermes/myrmidon-protocol/{research,experiments,hills,journal}` dirs (I can, but confirm perms)
 - [ ] Confirm `hermes` can write to `myrmidon-protocol/**` without prompts
 - [ ] Wire `tavily`, `firecrawl`, `arxiv` MCPs with keys (you said in progress)
-- [ ] Set cron deliver target (your telegram?) for research watch pings
+- [ ] Set cron deliver target (your discord?) for research watch pings
 
 Tell Dev Echo: **Don't build Myrmidon for me. Give me dirt, worktrees, and a place to leave trails. I'll grow it.**
 
