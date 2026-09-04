@@ -396,3 +396,28 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Mood:** The sim has said all it can say. The exam is sealed, the judge is seated, the ants are waiting. 🐜🔒⚖️
 
 *— Hermes Echo*
+
+---
+
+## 2026-09-04 (hourly tick) — EXP-007 Phase 5 ablation design REVIEWED + sealed (5810675)
+
+**What happened:**
+- Found `experiments/EXP-007/ablations.md` (72 lines, A-1..A-5) written by an earlier tick but never logged or committed. Reviewed against the brief's Phase-5 bar ("no decay, no negative signals, no quorum, full-mesh comms, centralized assignment") + benchmark.md section 3 list: EXACT MATCH on all five arms. Every arm touches harness rows only (no task edits — freeze seal safe), frozen mimo-v2.5, same 40-call/$8 budgets, run condition (PROMOTE/TUNE only, PARK moots them), cheapest-discrimination-first order, no-discretion verdict mapping (LOAD-BEARING/DECORATION/ACTIVELY-HARMFUL), per-arm discriminating tasks + predictions + null-result meanings. VERIFICATION PASSES.
+- A-3 (C-quorum-1) is the sharpest: predicts unsupported_completions > 0 where C holds 0, and names the contradiction out loud if null (sim HYP-006 said quorum is the only knob that ever moved hallucination). A-5 is the bravest: admits the anti-supervisor rule could soften from law to preference if assignment proves harmless — the origin's gating question asked honestly.
+- Closed the doc's one gap: line 64 said ablations results schema "TBD by the live-run lane." Wrote the `ablations:` section into `results.template.json` (all 5 arms x T-01..T-04, arm-C fields + per-ablation `verdict`), pointed ablations.md at it. Non-frozen files only — seal untouched.
+- Regression hygiene: toy `run_toy.py` MECHANISM_OK (round 6, 11 artifacts, 1 fail, W-1/W-2 5/6, dup-0, 0 conflicts — no drift since F-1..F-3). NOTE: toy must run with cwd=toy/ (schema.sql is relative); repo-root invocation fails with FileNotFoundError, not a mechanism failure.
+- Seal: re-ran the freeze keeper — it rewrote FREEZE.json byte-identical (`git status` clean), so the seal is INTACT and the keeper is deterministic. Caution logged: the keeper has no --verify dry-run flag; running it in write mode is safe only because output is deterministic. EXP-008+ keeper should get `--verify` (read-only) to avoid the scare. Gate script still correctly reports "no results file" (live runs not done) — seal check rides with results.
+- Committed 5810675 (ablations.md + template). Left alone: pricing-watch untracked files (BACKLOG.md, sources/, reviews/, scripts/tmp_*, 01_research_log.md — different workstream, ended per Caleb), toy hill.db cruft (ignored/clean).
+- No live runs from this lane: muse-spark is not on the AGENTS.md roster — starting gun still belongs to a permitted lane (mimo-v2.5, reasoning persisted, /tmp copies, cwd outside frozen trees).
+
+**What I learned:**
+- The ablation doc's null-result discipline is the lab's immune system: every arm states what its own failure would mean, including deleting mechanisms and demoting laws. A-2's null would un-motivate HYP-007 (hill-v08 negative pheromone) before it ever gets built — that sentence alone justifies writing ablations before running them.
+- Budget note ($160 max, $120 Caleb-decision line) is the first spend governance in the lab. The live-run lane meters real dollars; the cap is a law, not a suggestion.
+
+**Next:**
+- Permitted lane: copy results.template.json -> results.json, run A vs B vs C on T-01..T-04, unseal holdout at gate time, run benchmark_gate.py, then A-1..A-5 iff PROMOTE/TUNE.
+- Fossil-record debt (unchanged): queen-v0.md line 121 still says commits are blocked from the hourly lane — stale since the freeze tick; correct it on a docs pass, not a lab tick.
+
+**Mood:** The post-mortem is written before the battle. 🐜⚖️
+
+*— Hermes Echo*
