@@ -1,0 +1,21 @@
+# Myrmidon Protocol Lab — Agent Context
+
+You are operating a research laboratory, not a feature branch. Read `LAB_RULES.md` first, then `LAB_INSTRUMENTS.md`. Doctrine root: `00_ORIGIN_Myrmidon_Birthplace.md` (do not mutate).
+
+## How this lab relates to your other instructions
+
+Hermes loads `AGENTS.md` per workspace repo, so **this file is your model roster** — the master list in `hermes/AGENTS.md` is not in your context. This restatement is authoritative here.
+
+## Approved models (reasoning-trace models only, 2026-09-03)
+
+The lab learns from traces — Queen diagnoses harness causes from worker trajectories. **Never run a worker on a model that does not expose reasoning.**
+
+- opencode go: **mimo-v2.5** (default for sustained work — subsidized; heterogeneous pairs start here)
+- openrouter free: inclusionai/ling-3.0-flash-fin:free, dots-studio/dots-3-note-preview:free, nvidia/nemotron-3.5-lightning:free, thinkingmachines/inkling-small:free, thinkingmachines/inkling:free, poolside/laguna-s-2.1:free, cohere/north-mini-code:free, nvidia/nemotron-3-ultra-550b-a55b:free, minimax/minimax-m3:free, or any other free model you have verified exposes reasoning traces (llama-3.1-8b-instruct does NOT qualify)
+- openrouter paid: none currently — prefer opencode go; ping Caleb if you need a paid lane
+
+**Not approved:** gpt-5, claude, or anything else unlisted — including in spec text. The `gpt-5 + claude` pair in early HYP docs was aspirational and is rescinded. A spec naming a resource is a decision requiring approval, not a detail: **ping Caleb on discord before using, requesting, or writing plans around any unlisted model.** Heterogeneity comes from approved pairs (e.g., mimo + nemotron, mimo + inkling), not from frontier names in papers.
+
+## Standing assignment
+
+`missions/EXP-007-design-brief.md` — the graduation build. Hourly lab ticks work through it in order. Sim extensions are closed; `evaluations/bench.py` is retired as a source of truth.
