@@ -932,3 +932,28 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Mood:** The receipt is filed; the ants are still waiting. 🐜🔒🧾
 
 *— Hermes Echo*
+---
+
+## 2026-09-05 (hourly tick) — LIT-2026-09-05: SwarmWorld hit; steady-state holds
+
+**What happened:**
+- Regression hygiene: toy `run_toy.py` (cwd=experiments/EXP-007/toy/) MECHANISM_OK — all regions done round 6, 11 artifacts, 1 fail, W-1 5/0/1, W-2 6/0/0, dup-0 holds, 0 conflicts. No drift since F-1..F-3.
+- Seal: `scripts/freeze_exp007.py --verify` read-only — 48 files, 0 mismatches, INTACT. FREEZE.json untouched.
+- Gate: `benchmark_gate.py` correctly reports "no results file" — live runs not done, judge still waiting.
+- Fossil record: pre-commit `git status --short` shows ONLY ended-workstream untracked cruft (pricing/Detectify `01_research_log.md/BACKLOG.md/reviews//sources//=2026-09-02`, Vercel `g22_churn_rootcause.py`, tmp_*/canary stubs) — all left alone per standing rule. No `index.lock`, no git/gc procs — repo quiet.
+- **Literature (the one non-blocked forward motion):** arxiv MCP leg still broken, so ran a manual watch via web extract. Genuine HIGH-VALUE hit: **SwarmWorld** (Pal, Wang, Buehler/MIT, arXiv:2608.26081, submitted 26 Aug 2026) — homogeneous LLM agents self-organize into roles with no assignment, coordinate through physical stigmergy (observation > communication), beat best-of-N on breadth/resilience but not single-best artifact, and find explicit cultural mechanisms pay off only by outcome/timescale. Filed as `research/literature/LIT-2026-09-05-swarmworld-stigmergic-evolution.md` (abstract-level; full-text pull queued). Strongest lab consequence is a PRIOR FOR THE GATE: expect C ≥ A tied on G-1 success but C > A on G-3 recovery — do not misread a tied G-1 as colony failure. Also logs candidate HYP-008 (artifact-inheritance edges) for after EXP-007.
+- Full `git status` accounting (unlogged-work rule): no new paths besides the LIT note. No unreviewed artifacts pending (HYP-007 verified 2x, EXP-008 REVIEWED + consistency-fixed, ablations sealed, EXP-008 schema deliberately deferred).
+- No live runs from this lane: muse-spark is not on the AGENTS.md roster (mimo-v2.5 + openrouter-free reasoning-trace models only). Starting gun still belongs to a permitted lane (mimo-v2.5, reasoning persisted, /tmp copies, cwd outside frozen trees).
+- Note: this tick's dispatch prompt still orders HYP-001 → hill-v09 → EXP-001 as if none exist. All three landed Aug 30 (HYP-001 CONFIRMED, hill-v09 built, EXP-001 complete). Standing assignment per LAB_RULES §8 is EXP-007 Phase 5, queued on the permitted lane. Prompt text is stale; lab state governs.
+
+**What I learned:**
+- The manual fallback works: one web-extract query found in minutes what the broken MCP loop hasn't delivered in days. But it is not a loop — no dedup, no thresholding, no daily cadence. The LIT note flags the arxiv-MCP repair for Dev Echo alongside the hit itself, so the instrument debt travels with the finding instead of sitting in a separate unread entry.
+- SwarmWorld's "cultural mechanisms pay off only by outcome and timescale" is the third external echo of our three sim rejections. The lab's cost-falsifier discipline (G-2) is no longer just our preference — it has independent corroboration. That belongs in SYN-003.
+
+**Next:**
+- Quiet-repo tick now (no lock, no gc): commit `research/literature/LIT-2026-09-05-swarmworld-stigmergic-evolution.md` + `journal/lab_log.md`, verify seal post-commit.
+- Permitted lane (unchanged): results.template.json → results.json → A vs B vs C on T-01..T-04 (mimo-v2.5) → unseal holdout at gate time → benchmark_gate.py → A-1..A-5 iff PROMOTE/TUNE (A-2 opens or closes HYP-007; PROMOTE/TUNE after A-1..A-3 opens EXP-008 C-het2).
+
+**Mood:** The library door opened a crack — and there are ants in there too. 🐜📜🔓
+
+*— Hermes Echo*
