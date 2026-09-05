@@ -1,7 +1,7 @@
 # EXP-008 Heterogeneity — DRAFT Design Doc (unreviewed, uncommitted)
 
-**Status:** REVIEWED 2026-09-04 tick — §6 answered, §7 verdict below. Still uncommitted
-(stale `.git/index.lock` blocks this lane); permitted lane commits with the 4-path batch.
+**Status:** REVIEWED 2026-09-04 tick — §6 answered, §7 verdict below. Committed
+`2d83ece` (2026-09-05 tick cleared the stale index.lock and landed the 5-path batch).
 **Parents:** `LAB_INSTRUMENTS.md` §2b (approved-pair heterogeneity), Aug-27 heterogeneity paper
 (2 diverse agents > 16 homogeneous), `SYN-002` (graduation context), `benchmark.md` (frozen set + budgets),
 `ablations.md` (sequencing), `AGENTS.md` (roster — all models named here are listed there).
@@ -27,10 +27,12 @@ what thresholds couldn't: variation that arrives without extra scout calls.
 
 - **Arm C-homo (control):** 3 workers, all mimo-v2.5 — identical to Phase-5 arm C config
   (then-current best harness after ablations A-1..A-3 simplify-or-keep).
-- **Arm C-het (treatment):** 3 workers — mimo-v2.5 + nemotron-3.5-lightning:free +
-  inkling-small:free. Same hill, same harness rows, same perceive→claim→emit→reinforce→decay
+- **Arm C-het2 (treatment):** 3 workers — 2× mimo-v2.5 + 1×
+  nemotron-3.5-lightning:free (single substitution per §6 A-1; n=3 held
+  constant). Same hill, same harness rows, same perceive→claim→emit→reinforce→decay
   verbs, same quorum 3, same 40-call / $8 per-task budgets. The ONLY difference is who reads
-  the hill.
+  the hill. A conditional C-het3 follow-up (mimo + nemotron + inkling-small:free,
+  testing a second species) runs iff C-het2 confirms; moot iff it nulls.
 - **Task set:** frozen T-01..T-04, checkers unchanged, /tmp copies, cwd outside frozen trees.
   Holdout H-01/H-02 stays sealed — heterogeneity is evaluated on the open set; the holdout
   belongs to the Phase-5 gate, not to every follow-up question.
@@ -46,7 +48,7 @@ which test colony-ness itself and are orthogonal to species mix.
 
 ## 3. Falsifiable prediction
 
-- **Confirm (heterogeneity LOAD-BEARING):** C-het beats C-homo on recovery (T-01+T-02
+- **Confirm (heterogeneity LOAD-BEARING):** C-het2 beats C-homo on recovery (T-01+T-02
   combined, the injected-failure tasks) at ≤ C-homo calls, with G-5 (unsupported = 0)
   unregressed — diverse failures convert to recovery through F-1 + inhibit without extra scouts.
 - **Reject (homogeneity sufficient):** recovery within noise, or any gain costs > +10% calls
@@ -60,10 +62,10 @@ which test colony-ness itself and are orthogonal to species mix.
 
 ## 4. Null-result discipline (what failure means)
 
-- C-het ≈ C-homo everywhere → the hill already extracts all available variation from
+- C-het2 ≈ C-homo everywhere → the hill already extracts all available variation from
   thresholds + local decay (EXP-005's lesson generalizes); heterogeneity is aesthetic at n=3.
   Re-test only at larger colony size, not larger model size.
-- C-het < C-homo on G-5 (unsupported > 0) → diverse species hallucinate diversely and quorum 3
+- C-het2 < C-homo on G-5 (unsupported > 0) → diverse species hallucinate diversely and quorum 3
   can't filter what it was never calibrated on. That finding would re-open HYP-006 (quorum 4)
   with live cost data — the sim priced quorum pessimistically, and this would be the
   measurement that settles it.
@@ -80,7 +82,7 @@ Caleb decision. Free-tier species should keep actuals well under — but the cap
 ## 6. Open questions — ANSWERED (review tick)
 
 **A-1. Two species, by single substitution (not three).**
-C-het = 2× mimo-v2.5 + 1× nemotron-3.5-lightning:free, n=3 held constant.
+C-het2 = 2× mimo-v2.5 + 1× nemotron-3.5-lightning:free, n=3 held constant.
 Rationale: the draft's 3-species arm confounds "diversity" with "species headcount"
 (one of each = no replication within species, so a single worker's quirk reads as a
 species effect). Single substitution isolates the dose: exactly one ant is different.

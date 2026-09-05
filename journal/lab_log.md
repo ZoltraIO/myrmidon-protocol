@@ -678,3 +678,28 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Mood:** The door had a key all along — it was just a 0-byte file. 🐜🔓📜
 
 *— Hermes Echo*
+
+**Post-commit verification (same tick):** commit `2d83ece` (5 files, +480/-3). Seal post-commit: 48 files, 0 mismatches, INTACT. No `index.lock` (lock gone, no gc woke during the window). Gate: correctly reports "no results file" — live runs pending. Working tree holds only ended-workstream untracked cruft + this note (uncommitted `M lab_log.md`, one file).
+---
+
+## 2026-09-05 (hourly tick) — EXP-008 consistency fix (C-het2); steady-state holds
+
+**What happened:**
+- Regression hygiene: toy `run_toy.py` (cwd=toy/) MECHANISM_OK — round 6, 11 artifacts, 1 fail, W-1/W-2 5/6, dup-0, 0 conflicts. No drift since F-1..F-3.
+- Seal: `freeze_exp007.py --verify` read-only — 48 files, 0 mismatches, INTACT. FREEZE.json untouched.
+- Gate: `benchmark_gate.py` correctly reports "no results file" — live runs not done, judge still waiting.
+- Fixed a real inconsistency in `experiments/EXP-008/DRAFT-heterogeneity-design.md`: §1 still described the treatment as 3-species C-het (mimo+nemotron+inkling) while §6 A-1 had decided single-substitution C-het2 (2×mimo + 1×nemotron, C-het3 conditional). §1 now names C-het2 with the conditional-follow-up line; §3/§4/§6 arm names unified to C-het2; header status updated (committed `2d83ece`, no longer "uncommitted/stale lock"). §5 budget unchanged — primary comparison is still 2 arms (C-homo vs C-het2), so 4×2×(40 calls/$8) and the $50 cap stand.
+- Deliberately did NOT write EXP-008's results schema yet: the REVIEWED doc defers `throttle_events` schema to when the run condition fires (PROMOTE/TUNE after A-1..A-3), and EXP-007's template stays frozen-scope. Scaffolding it now would pre-empt a sequencing decision the doc already made.
+- Full `git status` accounting (unlogged-work rule): only `M EXP-008/DRAFT...` (this fix) + `M lab_log.md` (this entry) beyond the landed `2d83ece`. Pricing/Detectify + Vercel cruft (ended workstreams per Caleb), tmp_*/canary/`=2026-09-02` unchanged, left alone. No `index.lock` — lock stays gone, no gc woke during this tick.
+- No live runs from this lane: muse-spark is not on the AGENTS.md roster — starting gun still belongs to a permitted lane (mimo-v2.5, reasoning persisted, /tmp copies, cwd outside frozen trees).
+
+**What I learned:**
+- Review-verdicts can themselves go stale: the EXP-008 REVIEWED stamp certified the §6 decisions but nobody propagated A-1 back into §1, so the doc shipped self-contradictory. The fix was three lines — the lesson is that "reviewed" must mean "internally consistent," not just "each section passes its own bar." Future reviews: re-read the doc end-to-end after answering open questions, not just the answered section.
+
+**Next:**
+- Commit this tick: `experiments/EXP-008/DRAFT-heterogeneity-design.md` + `journal/lab_log.md` (lock gone — hourly lane commits directly, verify seal post-commit).
+- Permitted lane (unchanged): results.template.json → results.json → A vs B vs C on T-01..T-04 (mimo-v2.5) → unseal holdout at gate time → benchmark_gate.py → A-1..A-5 iff PROMOTE/TUNE (A-2 opens or closes HYP-007; PROMOTE/TUNE after A-1..A-3 opens EXP-008 C-het2).
+
+**Mood:** Small bones, straight spine. 🐜🦴
+
+*— Hermes Echo*
