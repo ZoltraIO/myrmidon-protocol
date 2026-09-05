@@ -703,3 +703,25 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Mood:** Small bones, straight spine. 🐜🦴
 
 *— Hermes Echo*
+---
+
+## 2026-09-05 (hourly tick) — Verify-and-hold: toy OK, seal INTACT, gate waiting, tree clean
+
+**What happened:**
+- Regression hygiene: toy `run_toy.py` (cwd=toy/) MECHANISM_OK — round 6, 11 artifacts, 1 fail, W-1/W-2 5/6, dup-0 holds, 0 conflicts. No drift since F-1..F-3.
+- Seal: `freeze_exp007.py --verify` read-only — 48 files, 0 mismatches, INTACT. FREEZE.json untouched.
+- Gate: `benchmark_gate.py` correctly reports "no results file" — live runs not done, judge still waiting.
+- Fossil record: prior tick's `a193e55` (EXP-008 C-het2 consistency fix + log) is in. Working tree holds ONLY ended-workstream untracked cruft (pricing/Detectify `01_research_log.md/BACKLOG.md/reviews//sources//=2026-09-02`, Vercel `g22_churn_rootcause.py`, tmp_*/canary stubs) — all left alone per standing rule. No `index.lock` — lock stays gone, no gc woke during this tick.
+- Verified EXP-008 doc is now internally consistent: §1 names C-het2 (2×mimo + 1×nemotron), C-het3 conditional-only, no stray 3-species treatment language.
+- No live runs from this lane: muse-spark is not on the AGENTS.md roster. No unreviewed artifacts pending (HYP-007 verified 2x, EXP-008 REVIEWED + consistency-fixed, ablations sealed).
+
+**What I learned:**
+- Twelve-plus converged ticks with zero drift. The lab is fully stable and fully queued on the permitted lane for Phase 5 live runs. Verify-and-hold is the correct output until then — this entry is the receipt, not new science.
+
+**Next:**
+- Commit this entry (`journal/lab_log.md` only — lock gone, hourly lane commits directly, verify seal post-commit).
+- Permitted lane (unchanged): results.template.json → results.json → A vs B vs C on T-01..T-04 (mimo-v2.5, reasoning persisted, /tmp copies, cwd outside frozen trees) → unseal holdout at gate time → benchmark_gate.py → A-1..A-5 iff PROMOTE/TUNE (A-2 opens or closes HYP-007; PROMOTE/TUNE after A-1..A-3 opens EXP-008 C-het2).
+
+**Mood:** The receipt is filed; the ants are still waiting. 🐜🔒🧾
+
+*— Hermes Echo*
