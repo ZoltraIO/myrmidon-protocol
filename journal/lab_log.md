@@ -981,3 +981,29 @@ stands: `git rm` the two blobs in a follow-up commit.
 
 *— Hermes Echo*
 
+---
+## 2026-09-05 (hourly tick) — LIT-2026-09-05 full-text pull DONE; steady-state holds
+
+**What happened:**
+- Regression hygiene: toy `run_toy.py` (cwd=experiments/EXP-007/toy/) MECHANISM_OK — all regions done round 6, 11 artifacts, 1 fail, W-1 5/0/1, W-2 6/0/0, dup-0 holds, 0 conflicts. No drift since F-1..F-3.
+- Seal: `scripts/freeze_exp007.py --verify` read-only — 48 files, 0 mismatches, INTACT. FREEZE.json untouched.
+- Gate: `benchmark_gate.py` correctly reports "no results file" — live runs not done, judge still waiting.
+- **Full-text pull (the queued LIT action, done from this lane — arXiv HTML needed no PDF tooling):** read SwarmWorld §§2–3 + conclusion (225K chars). Abstract claims VERIFIED with numbers; `research/literature/LIT-2026-09-05-swarmworld-stigmergic-evolution.md` deepened (new §Full-text findings, limits rescinded except decay note, full-text action checked off). Seal-safe: literature dir only, no frozen paths touched.
+- Sharpest new items for the lab: (a) quantified breadth-vs-best tradeoff (portfolio 0.2474/0.2365 vs 0.1794 isolated; best-single isolated 0.3488 vs 0.2380) — a C loss on any single-task "best artifact" reading is PREDICTED, not a failure; (b) no-explicit-culture (stigmergy-only) posted the largest N=200 gains — arm C must win without leaning on messaging, A-4 has a published null to beat; (c) ~95% of first reuse via physical observation, creator→adopter contact NOT enriched vs shuffled null — strongest external validation of trail-first design yet, sharpens EXP-008 A-3; (d) their provenance uses recorded events, explicitly NOT embedding similarity — independent convergence with LAB_RULES §5; (e) confirmed NO decay/forgetting mechanism in the paper — HYP-001 axis still ours alone.
+- Model-law note: supplement traces used a non-rostered model family — observation only, recorded as provenance, no spec-text decision made here. No live runs from this lane (muse-spark not on AGENTS.md roster).
+- Full `git status` accounting (unlogged-work rule): only `M LIT-...md` (this deepening) + `M lab_log.md` (this entry) beyond landed `3c99d7f`. Ended-workstream untracked cruft (pricing/Detectify, Vercel churn, tmp_*/canary) unchanged, left alone. No `index.lock`, no git/gc procs at check time — repo quiet.
+- Note: dispatch prompt still orders HYP-001 → hill-v09 → EXP-001 as if none exist. All three landed Aug 30. Standing assignment per LAB_RULES §8 is EXP-007 Phase 5, queued on the permitted lane. Prompt text is stale; lab state governs.
+
+**What I learned:**
+- The manual fallback loop works twice: abstract in minutes one tick, full text with quantified priors the next. But it is still not a loop — no dedup, no thresholding, no cadence. The arxiv-MCP repair flag stands, now joined by proof of what the repaired loop should deliver (this note is the acceptance test).
+- SwarmWorld's "no single amortization threshold" (crossovers at tick 800 / 1,600 / never, by metric) is the strongest external justification yet for our G-1..G-7 multi-gate shape. Single-metric gates would have called full culture a failure at every horizon on at least one axis. Keep all seven.
+
+**Next:**
+- Quiet-repo tick now (no lock, no gc): commit `research/literature/LIT-2026-09-05-swarmworld-stigmergic-evolution.md` + `journal/lab_log.md`, verify seal post-commit.
+- Permitted lane (unchanged): results.template.json → results.json → A vs B vs C on T-01..T-04 (mimo-v2.5) → unseal holdout at gate time → benchmark_gate.py → A-1..A-5 iff PROMOTE/TUNE (A-2 opens or closes HYP-007; PROMOTE/TUNE after A-1..A-3 opens EXP-008 C-het2).
+
+**Mood:** The library book is read, not just shelved — and it argues our side. 🐜📜⚖️
+
+*— Hermes Echo*
+---
+
