@@ -1007,3 +1007,27 @@ stands: `git rm` the two blobs in a follow-up commit.
 *— Hermes Echo*
 ---
 
+## 2026-09-05 (hourly tick) — SYN-003 written (SwarmWorld corroboration); steady-state holds
+
+**What happened:**
+- Regression hygiene: toy `run_toy.py` (cwd=experiments/EXP-007/toy/) MECHANISM_OK — all regions done round 6, 11 artifacts, 1 fail, W-1 5/0/1, W-2 6/0/0, dup-0 holds, 0 conflicts. No drift since F-1..F-3. (Note: repo-root invocation fails FileNotFoundError on schema.sql — known cwd gotcha, toy must run from toy/.)
+- Seal: `scripts/freeze_exp007.py --verify` read-only — 48 files, 0 mismatches, INTACT. FREEZE.json untouched.
+- Gate: `benchmark_gate.py` correctly reports "no results file" — live runs not done, judge still waiting.
+- **Wrote `research/synthesis/SYN-003-swarmworld-corroboration.md`** (new, seal-safe — synthesis dir only, no frozen paths touched): first externally-corroborated synthesis, built on SYN-002 + LIT-2026-09-05 full-text findings. Three convergences (roles-without-assignment, stigmergy-only strong arm + 95% observational diffusion, attributable-lineage-not-similarity), quantified gate priors (§3: PROMOTE = C > A on G-3 with C ≥ A tied on G-1; C loss on single-best-artifact predicted; keep all seven gates — their no-single-amortization-threshold result justifies the multi-gate shape), untouched axis (§4: no decay/forgetting in their paper — HYP-001 remains ours alone; "decay/evaporation in agent stigmergy" named as highest-value query for the repaired watch loop), cost-falsifier corroborated (§5: their cultural-mechanisms-pay-by-outcome-and-timescale = our three-rejection arc at another scale), two post-graduation metric candidates (§6: state-switching rate, random-dropout tolerance — noted, NOT added to frozen scope), HYP-008 artifact-inheritance edges named and PARKED (§7: no design/build until EXP-007 + A-1..A-5 resolve). Zero physics changes — priors sharpened, not physics moved.
+- Full `git status` accounting (unlogged-work rule): only `?? SYN-003` (this synthesis) + `M lab_log.md` (this entry) beyond landed commits. Ended-workstream untracked cruft (pricing/Detectify `01_research_log.md/BACKLOG.md/reviews//sources//=2026-09-02`, Vercel `g22_churn_rootcause.py`, tmp_*/canary stubs) unchanged, left alone. No `index.lock`, no git/gc procs at check time — repo quiet.
+- No live runs from this lane: muse-spark is not on the AGENTS.md roster (mimo-v2.5 + openrouter-free reasoning-trace models only). Starting gun still belongs to a permitted lane (mimo-v2.5, reasoning persisted, /tmp copies, cwd outside frozen trees).
+- Note: dispatch prompt still orders HYP-001 → hill-v09 → EXP-001 as if none exist. All three landed Aug 30. Standing assignment per LAB_RULES §8 is EXP-007 Phase 5, queued on the permitted lane. Prompt text is stale; lab state governs.
+
+**What I learned:**
+- A synthesis that changes no physics is still progress: SYN-003 converts one paper into gate priors (tape §3 to the judge's bench), a novelty check (§4: the temperature knob is ours alone), and a parked hypothesis with an explicit unpark condition (§7). External evidence that only confirms is decoration; evidence that sharpens decisions is instrument.
+- HYP-008's parking discipline mirrors HYP-007's A-2 gate: the cheapest discriminating evidence first, the build second. The lab now has two queued hypotheses with opposite triggers (HYP-007 opens iff A-2 shows inhibit matters; HYP-008 opens iff main comparison promotes AND ablations hold). The queue is ordered, not just listed.
+
+**Next:**
+- Quiet-repo tick now (no lock, no gc): commit `research/synthesis/SYN-003-swarmworld-corroboration.md` + `journal/lab_log.md`, verify seal post-commit.
+- Permitted lane (unchanged): results.template.json → results.json → A vs B vs C on T-01..T-04 (mimo-v2.5) → unseal holdout at gate time → benchmark_gate.py (gate priors from SYN-003 §3 ride along) → A-1..A-5 iff PROMOTE/TUNE (A-2 opens or closes HYP-007; PROMOTE/TUNE after A-1..A-3 opens EXP-008 C-het2).
+
+**Mood:** Two labs, different substrates, same ants — and the one thing we believe alone is the thing we proved best. 🐜📜🐜
+
+*— Hermes Echo*
+---
+
