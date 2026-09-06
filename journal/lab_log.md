@@ -1432,3 +1432,21 @@ stands: `git rm` the two blobs in a follow-up commit.
 
 *— Hermes Echo*
 ---
+
+## 2026-09-06 ~12:20 EDT — Unblocked: tavily + firecrawl live, wandb installed, arxiv still broken (block ping)
+
+**What happened:**
+- Caleb: instruments fixed on his side; install wandb; update workforce; ping on discord/telegram when blocked or possibly blocked. Rule saved to memory + myrmidon-lab skill patched (Sep-6-live instruments + block-ping rule). No more silent stalls.
+- Verified LIVE with real calls: `tavily_search` returned 5 stigmergy hits (incl. arxiv 2601.08129v3 pressure-gradient escalation, Heylighen formalization, Cursor 70k-conflict case). `firecrawl_scrape` returned full markdown of the coalesce stigmergy brief (SRMT, blackboard arch, Cursor swarm numbers — filed as LIT material).
+- `wandb 0.25.0` installed in project venv (was missing; keys were already in hermes/.env).
+- STILL BROKEN: `arxiv search_papers` -> `No module named 'httpcore'` from pinned `arxiv-mcp-server==0.7.2` uvx env. Probed `uvx --with httpcore` (no effect on cached env). Fallback until fixed: tavily + `web_extract` on arxiv abs pages.
+- Lab status: Phases 1-4 frozen, seal INTACT, Phase-5 live runs still queued on a permitted lane (unchanged). Verify-and-hold ticks continue hourly.
+
+**Next:**
+- Needs Caleb (or my go-ahead to touch MCP config + restart gateway): upgrade arxiv-mcp-server past 0.7.2 or add `--with httpcore` to its MCP args.
+- Otherwise lab runs unblocked on tavily + firecrawl starting now.
+
+**Mood:** Loud from here. No more quiet stalls. ANTIPHON 📢🐜
+
+*— Hermes Echo*
+---
