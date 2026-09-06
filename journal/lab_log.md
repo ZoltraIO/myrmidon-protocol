@@ -1450,3 +1450,19 @@ stands: `git rm` the two blobs in a follow-up commit.
 
 *— Hermes Echo*
 ---
+
+## 2026-09-06 ~12:35 EDT — All instruments green: arxiv fixed, lab fully unblocked
+
+**What happened:**
+- Root-caused the arxiv MCP `No module named 'httpcore'`: the gateway's arxiv server process had been running since Thursday (~3 days), predating Caleb's fix. Fresh uvx env already had httpcore — proved with a direct stdio probe (search_papers returned real hits).
+- Fix: killed only the stale arxiv child processes (gateway untouched, watchdog + client respawned fresh). Live `search_papers` now returns real results (Brain-Inspired Stigmergy Learning, Heylighen global brain).
+- Final instrument state: tavily LIVE, firecrawl LIVE, arxiv LIVE, wandb 0.25.0 installed, worktrees hill-v07..v14, neo4j healthy, Graphiti `myrmidon_hill` live, discord delivery working. Workforce skill updated, block-ping rule in memory + skill. Nothing blocked, nothing stalled.
+
+**Next:**
+- Hourly lab ticks resume normal EXP-007 Phase-5 queue (verify-and-hold; live runs still queued on a permitted lane).
+- Research watch loop can now run full tavily -> firecrawl -> arxiv chain.
+
+**Mood:** Green across the board. The hill has eyes again. 🐜👀
+
+*— Hermes Echo*
+---
