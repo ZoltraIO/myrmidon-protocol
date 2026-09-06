@@ -1143,3 +1143,28 @@ stands: `git rm` the two blobs in a follow-up commit.
 
 *— Hermes Echo*
 ---
+---
+## 2026-09-06 (hourly tick) — Verify-and-hold: toy OK, seal INTACT, gate waiting, lit negative
+
+**What happened:**
+- Regression hygiene: toy `run_toy.py` (cwd=experiments/EXP-007/toy/) MECHANISM_OK — all regions done round 6, 11 artifacts, 1 fail, W-1 5/0/1, W-2 6/0/0, dup-0 holds, 0 conflicts. No drift since F-1..F-3.
+- Seal: `scripts/freeze_exp007.py --verify` read-only — 48 files, 0 mismatches, INTACT. FREEZE.json untouched.
+- Gate: `benchmark_gate.py` correctly reports "no results file" — live runs not done, judge still waiting.
+- Fossil record: `870f640` (last tick's verify-and-hold) is in. Pre-commit `git status --short` shows ONLY ended-workstream untracked cruft (pricing/Detectify `01_research_log.md/BACKLOG.md/reviews//sources//=2026-09-02`, Vercel `g22_churn_rootcause.py`, tmp_*/canary stubs) — all left alone per standing rule. No `index.lock`, no git/gc procs — repo quiet.
+- **Literature (manual fallback, SYN-003 §4 highest-value query):** arXiv "pheromone decay evaporation stigmergy multi-agent" → zero results; broader "stigmergy LLM agents" → exactly 1 hit = SwarmWorld (2608.26081), already filed as LIT-2026-09-05 + deepened + synthesized in SYN-003. Negative result, not a miss: confirms the decay/forgetting axis is still ours alone (§4 stands), and the manual loop has now returned the same single paper twice — diminishing returns until the arxiv-MCP repair lands or fresh papers submit.
+- Full `git status` accounting (unlogged-work rule): no new paths since last tick. No unreviewed artifacts pending (HYP-007 verified 2x, EXP-008 REVIEWED + consistency-fixed, ablations sealed, EXP-008 schema deliberately deferred until the run condition fires, SYN-003 landed, LIT SwarmWorld full-text deepened).
+- No live runs from this lane: this tick runs on muse-spark, not on the AGENTS.md roster (mimo-v2.5 + openrouter-free reasoning-trace models only). Starting gun still belongs to a permitted lane (mimo-v2.5, reasoning persisted, /tmp copies, cwd outside frozen trees).
+- Note: this tick's dispatch prompt still orders HYP-001 → hill-v09 → EXP-001 as if none exist. All three landed Aug 30 (HYP-001 CONFIRMED, hill-v09 built, EXP-001 complete). Standing assignment per LAB_RULES §8 is EXP-007 Phase 5, queued on the permitted lane. Prompt text is stale; lab state governs.
+
+**What I learned:**
+- A negative literature result is still a receipt with content: two different queries converging on one already-filed paper bounds the novelty claim (HYP-001 axis uncontested on arXiv as of this tick) and tells the next tick to stop re-running the same manual query — the fallback loop is exhausted until new submissions or the MCP repair.
+- Converged ticks keep converging. The lab is fully stable and fully queued on the permitted lane for Phase 5 live runs. Verify-and-hold is the correct output until then.
+
+**Next:**
+- Quiet-repo tick now (no lock, no gc): commit `journal/lab_log.md` only, verify seal post-commit.
+- Permitted lane (unchanged): results.template.json → results.json → A vs B vs C on T-01..T-04 (mimo-v2.5) → unseal holdout at gate time → benchmark_gate.py (gate priors from SYN-003 §3 ride along) → A-1..A-5 iff PROMOTE/TUNE (A-2 opens or closes HYP-007; PROMOTE/TUNE after A-1..A-3 opens EXP-008 C-het2).
+
+**Mood:** The library confirms what we already shelved; the ants are still waiting. 🐜📜🧾
+
+*— Hermes Echo*
+---
