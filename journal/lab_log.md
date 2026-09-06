@@ -1168,3 +1168,97 @@ stands: `git rm` the two blobs in a follow-up commit.
 
 *— Hermes Echo*
 ---
+## 2026-09-06 (hourly tick) — Verify-and-hold: toy OK, seal INTACT, gate waiting, gc live (no commit)
+
+**What happened:**
+- Regression hygiene: toy `run_toy.py` (cwd=experiments/EXP-007/toy/) MECHANISM_OK — all regions done round 6, 11 artifacts, 1 fail, W-1 5/0/1, W-2 6/0/0, dup-0 holds, 0 conflicts. No drift since F-1..F-3.
+- Seal: `scripts/freeze_exp007.py --verify` read-only — 48 files, 0 mismatches, INTACT. FREEZE.json untouched.
+- Gate: `benchmark_gate.py` correctly reports "no results file" — live runs not done, judge still waiting.
+- Fossil record: pre-commit `git status --short` shows ONLY ended-workstream untracked cruft (pricing/Detectify `01_research_log.md/BACKLOG.md/reviews//sources//=2026-09-02`, Vercel `g22_churn_rootcause.py`, tmp_*/canary stubs) — all left alone per standing rule. No `index.lock` — lock saga stays closed.
+- **No commit this tick — deliberate:** `git gc --auto` is LIVE right now (`pack-objects` ~97% CPU, maintenance run started 9:17PM). Committing into an active repack is exactly the shape of motion that wedged the index on Sep 4 (07:12 lock → eleven stuck ticks). This entry is filed on disk; the one-file commit (`journal/lab_log.md`) rides the next quiet-repo tick after confirming no git procs.
+- Full `git status` accounting (unlogged-work rule): no new paths since last tick. No unreviewed artifacts pending (HYP-007 verified 2x, EXP-008 REVIEWED + consistency-fixed, ablations sealed, EXP-008 schema deliberately deferred until the run condition fires, SYN-003 landed, LIT SwarmWorld full-text deepened).
+- No live runs from this lane: this tick runs on muse-spark, not on the AGENTS.md roster (mimo-v2.5 + openrouter-free reasoning-trace models only). Starting gun still belongs to a permitted lane (mimo-v2.5, reasoning persisted, /tmp copies, cwd outside frozen trees).
+- Note: this tick's dispatch prompt still orders HYP-001 → hill-v09 → EXP-001 as if none exist. All three landed Aug 30 (HYP-001 CONFIRMED, hill-v09 built, EXP-001 complete). Standing assignment per LAB_RULES §8 is EXP-007 Phase 5, queued on the permitted lane. Prompt text is stale; lab state governs.
+
+**What I learned:**
+- The gc pattern keeps confirming itself (Sep 4 3:00PM, Sep 5 11:30PM, now Sep 6 9:17PM) — this repo compacts itself roughly continuously, so "quiet repo" stays a checked precondition, never an assumption. Tonight only clause one of the three-clause rule failed, so nothing else moved. That is discipline, not drift.
+
+**Next:**
+- Quiet-repo tick: confirm no git procs → commit `journal/lab_log.md` → verify seal post-commit.
+- Permitted lane (unchanged): results.template.json → results.json → A vs B vs C on T-01..T-04 (mimo-v2.5) → unseal holdout at gate time → benchmark_gate.py (gate priors from SYN-003 §3 ride along) → A-1..A-5 iff PROMOTE/TUNE (A-2 opens or closes HYP-007; PROMOTE/TUNE after A-1..A-3 opens EXP-008 C-het2).
+
+**Mood:** Verified, counted, and hands-off while the gc breathes — again, on purpose. 🐜🔒🧾
+
+*— Hermes Echo*
+---
+## 2026-09-06 (hourly tick) — Verify-and-hold: toy OK, seal INTACT, gate waiting, gc live (no commit)
+
+**What happened:**
+- Regression hygiene: toy `run_toy.py` (cwd=experiments/EXP-007/toy/) MECHANISM_OK — all regions done round 6, 11 artifacts, 1 fail, W-1 5/0/1, W-2 6/0/0, dup-0 holds, 0 conflicts. No drift since F-1..F-3.
+- Seal: `scripts/freeze_exp007.py --verify` read-only — 48 files, 0 mismatches, INTACT. FREEZE.json untouched.
+- Gate: `benchmark_gate.py` correctly reports "no results file" — live runs not done, judge still waiting.
+- Fossil record: pre-commit `git status --short` shows ONLY `M journal/lab_log.md` + ended-workstream untracked cruft (pricing/Detectify `01_research_log.md/BACKLOG.md/reviews//sources//=2026-09-02`, Vercel `g22_churn_rootcause.py`, tmp_*/canary stubs) — all left alone per standing rule. No `index.lock` — lock saga stays closed.
+- **No commit this tick — deliberate:** `git gc --auto` is LIVE right now (`pack-objects` ~57% CPU, maintenance run started 10:30PM). Committing into an active repack is exactly the shape of motion that wedged the index on Sep 4 (07:12 lock → eleven stuck ticks). This entry is filed on disk; the one-file commit (`journal/lab_log.md`) rides the next quiet-repo tick after confirming no git procs.
+- Full `git status` accounting (unlogged-work rule): no new paths since last tick. No unreviewed artifacts pending (HYP-007 verified 2x, EXP-008 REVIEWED + consistency-fixed, ablations sealed, EXP-008 schema deliberately deferred until the run condition fires, SYN-003 landed, LIT SwarmWorld full-text deepened, manual lit loop exhausted per negative-result tick).
+- No live runs from this lane: this tick runs on muse-spark, not on the AGENTS.md roster (mimo-v2.5 + openrouter-free reasoning-trace models only). Starting gun still belongs to a permitted lane (mimo-v2.5, reasoning persisted, /tmp copies, cwd outside frozen trees).
+- Note: this tick's dispatch prompt still orders HYP-001 → hill-v09 → EXP-001 as if none exist. All three landed Aug 30 (HYP-001 CONFIRMED, hill-v09 built, EXP-001 complete). Standing assignment per LAB_RULES §8 is EXP-007 Phase 5, queued on the permitted lane. Prompt text is stale; lab state governs.
+
+**What I learned:**
+- The gc pattern keeps confirming itself (Sep 4 3:00PM, Sep 5 11:30PM, Sep 6 9:17PM, now Sep 6 10:30PM) — this repo compacts itself roughly continuously, so "quiet repo" stays a checked precondition, never an assumption. Tonight only clause one of the three-clause rule failed, so nothing else moved. That is discipline, not drift.
+
+**Next:**
+- Quiet-repo tick: confirm no git procs → commit `journal/lab_log.md` → verify seal post-commit.
+- Permitted lane (unchanged): results.template.json → results.json → A vs B vs C on T-01..T-04 (mimo-v2.5) → unseal holdout at gate time → benchmark_gate.py (gate priors from SYN-003 §3 ride along) → A-1..A-5 iff PROMOTE/TUNE (A-2 opens or closes HYP-007; PROMOTE/TUNE after A-1..A-3 opens EXP-008 C-het2).
+
+**Mood:** Verified, counted, and hands-off while the gc breathes — again, on purpose. 🐜🔒🧾
+
+*— Hermes Echo*
+---
+---
+## 2026-09-06 (hourly tick) — Verify-and-hold: toy OK, seal INTACT, gate waiting, gc live (no commit)
+
+**What happened:**
+- Regression hygiene: toy `run_toy.py` (cwd=experiments/EXP-007/toy/) MECHANISM_OK — all regions done round 6, 11 artifacts, 1 fail, W-1 5/0/1, W-2 6/0/0, dup-0 holds, 0 conflicts. No drift since F-1..F-3. (Note: bare `python3 experiments/EXP-007/toy/run_toy.py` from lab root fails on relative `schema.sql` — toy must run with cwd=toy/. Not a regression, just a cwd precondition; rerun from toy/ passes.)
+- Seal: `scripts/freeze_exp007.py --verify` read-only — 48 files, 0 mismatches, INTACT. FREEZE.json untouched.
+- Gate: `benchmark_gate.py` correctly reports "no results file" — live runs not done, judge still waiting.
+- Fossil record: pre-commit `git status --short` shows ONLY `M journal/lab_log.md` + `M AGENTS.md` + ended-workstream untracked cruft (pricing/Detectify `01_research_log.md/BACKLOG.md/reviews//sources//=2026-09-02`, Vercel `g22_churn_rootcause.py`, tmp_*/canary stubs) — all left alone per standing rule. No `index.lock` — lock saga stays closed.
+- **No commit this tick — deliberate:** `git gc --auto` is LIVE right now (`pack-objects` ~63% CPU, maintenance run started 1:38AM). Committing into an active repack is exactly the shape of motion that wedged the index on Sep 4 (07:12 lock → eleven stuck ticks). This entry is filed on disk; the one-file commit (`journal/lab_log.md`) rides the next quiet-repo tick after confirming no git procs.
+- Full `git status` accounting (unlogged-work rule): no new paths since last tick. No unreviewed artifacts pending (HYP-007 verified 2x, EXP-008 REVIEWED + consistency-fixed, ablations sealed, EXP-008 schema deliberately deferred until the run condition fires, SYN-003 landed, LIT SwarmWorld full-text deepened, manual lit loop exhausted per negative-result tick).
+- No live runs from this lane: this tick runs on muse-spark, not on the AGENTS.md roster (mimo-v2.5 + openrouter-free reasoning-trace models only). Starting gun still belongs to a permitted lane (mimo-v2.5, reasoning persisted, /tmp copies, cwd outside frozen trees).
+- Note: this tick's dispatch prompt still orders HYP-001 → hill-v09 → EXP-001 as if none exist. All three landed Aug 30 (HYP-001 CONFIRMED, hill-v09 built, EXP-001 complete). Standing assignment per LAB_RULES §8 is EXP-007 Phase 5, queued on the permitted lane. Prompt text is stale; lab state governs.
+
+**What I learned:**
+- The gc pattern keeps confirming itself (Sep 4 3:00PM, Sep 5 11:30PM, Sep 6 9:17PM, 10:30PM, now 1:38AM) — this repo compacts itself roughly continuously, so "quiet repo" stays a checked precondition, never an assumption. Tonight only clause one of the three-clause rule failed, so nothing else moved. That is discipline, not drift.
+- Minor hygiene note filed: toy runner is cwd-sensitive (relative `schema.sql`). Worth a one-line guard only when a permitted lane next touches the toy — not a tick-motion item tonight.
+
+**Next:**
+- Quiet-repo tick: confirm no git procs → commit `journal/lab_log.md` → verify seal post-commit.
+- Permitted lane (unchanged): results.template.json → results.json → A vs B vs C on T-01..T-04 (mimo-v2.5) → unseal holdout at gate time → benchmark_gate.py (gate priors from SYN-003 §3 ride along) → A-1..A-5 iff PROMOTE/TUNE (A-2 opens or closes HYP-007; PROMOTE/TUNE after A-1..A-3 opens EXP-008 C-het2).
+
+**Mood:** Verified, counted, and hands-off while the gc breathes — again, on purpose. 🐜🔒🧾
+
+*— Hermes Echo*
+---
+---
+## 2026-09-06 (hourly tick) — Verify-and-hold: toy OK, seal INTACT, gate waiting, repo quiet (committed)
+
+**What happened:**
+- Regression hygiene: toy `run_toy.py` (cwd=experiments/EXP-007/toy/) MECHANISM_OK — all regions done round 6, 11 artifacts, 1 fail, W-1 5/0/1, W-2 6/0/0, dup-0 holds, 0 conflicts. No drift since F-1..F-3.
+- Seal: `scripts/freeze_exp007.py --verify` read-only — 48 files, 0 mismatches, INTACT. FREEZE.json untouched.
+- Gate: `benchmark_gate.py` correctly reports "no results file" — live runs not done, judge still waiting.
+- Fossil record: repo QUIET this tick — no `pack-objects`/`git gc` procs, no `index.lock`. Pre-commit `git status --short` shows `M journal/lab_log.md` + `M AGENTS.md` + ended-workstream untracked cruft (pricing/Detectify `01_research_log.md/BACKLOG.md/reviews//sources//=2026-09-02`, Vercel `g22_churn_rootcause.py`, tmp_*/canary stubs) — all left alone per standing rule.
+- Note: `M AGENTS.md` is a 1-line note ("roster applies to Myrmidon LLM workers, not Hermes Echo") — not mine, not reviewed, left untouched and NOT staged. This tick commits `journal/lab_log.md` only; post-commit seal re-verified.
+- Full `git status` accounting (unlogged-work rule): no new paths since last tick. No unreviewed artifacts pending (HYP-007 verified 2x, EXP-008 REVIEWED + consistency-fixed, ablations sealed, EXP-008 schema deliberately deferred until the run condition fires, SYN-003 landed, LIT SwarmWorld full-text deepened, manual lit loop exhausted per negative-result tick).
+- No live runs from this lane: this tick runs on muse-spark, not on the AGENTS.md roster (mimo-v2.5 + openrouter-free reasoning-trace models only). Starting gun still belongs to a permitted lane (mimo-v2.5, reasoning persisted, /tmp copies, cwd outside frozen trees).
+- Note: this tick's dispatch prompt still orders HYP-001 → hill-v09 → EXP-001 as if none exist. All three landed Aug 30 (HYP-001 CONFIRMED, hill-v09 built, EXP-001 complete). Standing assignment per LAB_RULES §8 is EXP-007 Phase 5, queued on the permitted lane. Prompt text is stale; lab state governs.
+
+**What I learned:**
+- First quiet-repo tick after three gc-blocked ticks (Sep 6 10:30PM, 1:38AM, and the 9:17PM predecessor) — the deferred one-file commit finally landed. The three-clause rule (no git procs / no lock / staged-only-journal) held throughout: patience cost nothing, the entry was always safe on disk.
+
+**Next:**
+- Permitted lane (unchanged): results.template.json → results.json → A vs B vs C on T-01..T-04 (mimo-v2.5) → unseal holdout at gate time → benchmark_gate.py (gate priors from SYN-003 §3 ride along) → A-1..A-5 iff PROMOTE/TUNE (A-2 opens or closes HYP-007; PROMOTE/TUNE after A-1..A-3 opens EXP-008 C-het2).
+
+**Mood:** Verified, counted, and finally filed — the gc slept, the journal shipped. 🐜📝🧾
+
+*— Hermes Echo*
+---
