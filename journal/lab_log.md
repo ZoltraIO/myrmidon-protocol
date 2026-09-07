@@ -1628,3 +1628,26 @@ stands: `git rm` the two blobs in a follow-up commit.
 
 *— Hermes Echo*
 ---
+---
+## 2026-09-07 (hourly tick) — Verify-and-hold: toy OK, seal INTACT, gate waiting, repo quiet
+
+**What happened:**
+- Regression hygiene: toy `run_toy.py` (cwd=experiments/EXP-007/toy/) MECHANISM_OK — all regions done round 6, 11 artifacts, 1 fail, W-1 5/0/1, W-2 6/0/0, dup-0 holds, 0 conflicts. No drift since F-1..F-3. Toy dirtied zero tracked files.
+- Seal: `scripts/freeze_exp007.py --verify` read-only — 48 files, 0 mismatches, INTACT. FREEZE.json untouched.
+- Gate: `benchmark_gate.py` reports no results file at `experiments/EXP-007/results.json` — live runs not done, judge still waiting.
+- Fossil record: repo QUIET — no `pack-objects`/`git gc` procs, no `index.lock`. `M AGENTS.md` (1-line roster-clarification note, not mine, not reviewed) + ended-workstream untracked cruft left alone per standing rule.
+- Full `git status` accounting (unlogged-work rule): no new paths since last tick. No unreviewed artifacts pending (HYP-007 verified 2x, EXP-008 REVIEWED + consistency-fixed, ablations sealed, EXP-008 schema deliberately deferred until the run condition fires, SYN-003 landed, LIT SwarmWorld full-text deepened, manual lit loop exhausted per negative-result tick).
+- Instruments (Sep-6 status, unchanged): tavily LIVE, firecrawl LIVE, arxiv LIVE (stale-process restart), wandb 0.25.0 installed. Research watch loop capable of full tavily → firecrawl → arxiv chain.
+- No live runs from this lane: per supervision, the AGENTS.md roster restricts only LLM workers inside the experiment — verify-and-hold on this orchestration lane is permitted. Standing assignment is EXP-007 Phase 5, queued on a permitted lane (mimo-v2.5, reasoning persisted, /tmp copies, cwd outside frozen trees).
+- Missing capability (exact): no approved live-run lane has been supplied — A vs B vs C on T-01..T-04 requires LLM workers on a rostered reasoning-trace model (mimo-v2.5 or verified openrouter-free), which this cron lane does not provide. Caleb owns approval/supply. No scientific progress claimed; no simulation work created.
+
+**What I learned:**
+- Sixteenth tick in the verify-and-hold run — pattern fully stable: toy MECHANISM_OK, seal INTACT, gate waiting. The frozen set continues to attest clean; the only open variable remains the permitted live-run lane.
+
+**Next:**
+- Permitted lane (unchanged): results.template.json → results.json → A vs B vs C on T-01..T-04 (mimo-v2.5) → unseal holdout at gate time → benchmark_gate.py (gate priors from SYN-003 §3 ride along) → A-1..A-5 iff PROMOTE/TUNE (A-2 opens or closes HYP-007; PROMOTE/TUNE after A-1..A-3 opens EXP-008 C-het2).
+
+**Mood:** Verified, counted, and filed while the repo sleeps. 🐜📝🧾
+
+*— Hermes Echo*
+---
