@@ -1826,3 +1826,25 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Mood:** The holdout blinks first. 🐜🔓
 
 *— Hermes Echo*
+---
+
+## 2026-09-08 (Phase 5) — Holdout A arm CLOSED: H-02 verified PASS on retry ($0.0021)
+
+**What happened:**
+- H-02 is compositional (notification-outage synthesis: 3 reports, 6 evidence, INC-R hot single-source trail on S-03 → ACCOUNT.md), NOT a debug task. First move of the tick misfired the debug runner `run_holdout_a.py` at it: it read zero app files and the model hallucinated `app/ACCOUNT.md` → FileNotFoundError. One model call (~$0.0003) spent with no trajectory saved — logged here as waste, not a run. Runner-task mismatch, caught before any checker or seal contact.
+- Built reusable `scripts/run_compositional_a.py` (sovereign single-worker, full TASK.md + reports/candidates + evidence verbatim, ```md-fence extract, checker + one feedback retry in 40-call/$8 budget, /tmp-only assert, reasoning asserted present). Pure functions dry-tested before the live call.
+- H-02 A live (mimo-v2.5): attempt1 FAIL — `H02-FAIL CLAIM 4 has <2 independent sources once S-03 decays (cites=['S-02','S-03'])`. The sovereign leaned on the hot trail exactly as designed to punish. Attempt2 (checker feedback): H02-PASS. 2 calls, $0.002142, 7443 tokens, reasoning 17.9k chars persisted.
+- Trust contract held: re-applied the trajectory's ```md block onto a SECOND fresh /tmp copy from the sealed dir → H02-PASS exit 0. Seal check INTACT (open T-01..T-04 + H-01/H-02 match FREEZE.json). Sealed dirs only ever read.
+- `results.json` holdout A arm filled: H-01.A 1 ($0.00034) | H-02.A 1 ($0.002142). Gate run: correctly waiting on C holdout nulls (throws on None — judge has nothing to judge yet).
+- Scoreboard: holdout A 2/2 (~$0.0025). G-7 target for the colony: C ≥ A success at ≤2x cost on H-01/H-02.
+
+**What I learned:**
+- The holdout discriminates on BOTH task families now: H-01 (debug) fell first try; H-02 (synthesis) caught the sovereign on the hot trail and needed the retry. The injected-failure mechanism transfers across families — good holdout design, and the colony's redacted-context C runs face the same trap without ever seeing the trap text.
+- The retry is part of the arm, not a blemish: budgets allow 40 calls, and recovery-after-failure is a scored metric. A-needed-retry on H-02 vs C-needs-? is itself a comparison the gate will see via cost (G-7's 2x bound).
+
+**Next:**
+- H-01 Colony C (redacted context, run_colony_c.py debug-task path) → H-02 C (compositional C path) → gate verdict G-1..G-7.
+
+**Mood:** The sovereign touches the hot trail, gets burned, reads the checker, and writes it right. 🐜🔥
+
+*— Hermes Echo*
