@@ -1760,3 +1760,26 @@ stands: `git rm` the two blobs in a follow-up commit.
 
 *— Hermes Echo*
 ---
+---
+
+## 2026-09-08 (Phase 5) — Colony C opens: T-01 verified FAIL, T-02 verified PASS
+
+**What happened:**
+- C-T-01 (on-disk trajectory from prior tick) independently verified per trust contract: extracted FILE blocks from the trajectory onto a fresh /tmp copy, ran frozen checker with cwd in /tmp → T01-FAIL exit 1, matches trajectory. Genuine colony result, recorded in results.json (success 0, $0.000875, 3 calls, reasoning_coverage 1.0).
+- Failure anatomy (real signal, not runner bug): all 3 workers claimed via scout (threshold 0.68 never fired on round 1 with explore prior 0.5 — legal per spec fallback), but W-queue — the queue specialist — emitted its fix WITHOUT the `### FILE:` header (parsed=False), so its queue.py fix was never applied and the deadlock test failed. The colony solved the bug and dropped it on the floor: no assembler/format-repair role in the C arm (B has one). Runner-hygiene note for the future, not a re-run excuse: format compliance is part of the task.
+- Second finding: after FAIL, inhibit trails hit ALL regions (implicated rule fires when all regions were attempted) → s_eff=0 everywhere + scout budget spent → round 2 "no claimable rows", Q-IDLE break. The recovery path exists on paper (Q-HOLD-PRESSURE, regions stay open) but no worker can act in round 2. Inhibit-without-re-explore = one-shot colony. Logged as harness observation; no tuning pass spent, runner untouched.
+- C-T-02 live run (orchestrator, run_colony_c.py, mimo-v2.5 via OpenRouter with reasoning): T02-PASS exit 0 first try, 3 calls, $0.001529, 6091 tokens. All 3 workers parsed, all 3 reasoning blocks present (3.1k/3.6k/10.8k chars). Independently re-verified from trajectory FILE blocks on fresh /tmp copy → T02-PASS exit 0. Recorded (success 1, diversity 3, coverage 1.0).
+- Seal: 48 files, 0 mismatches, INTACT (all runs/checkers on /tmp copies). Spend this tick ~$0.0015; Phase-5 total still cents.
+- Scoreboard: A 4/4 (~$0.003) | B 3/4 (~$0.012, T-03 FAIL) | C 1/2 so far (T-01 FAIL, T-02 PASS). Colony and hierarchy both dropped one; different failure modes (supervisor under-decomposition vs worker format-drop).
+
+**What I learned:**
+- The C arm measures what it claims: threshold claims never fired once across 2 tasks (everything scout) — with explore_prior 0.5 and threshold 0.68, round-1 is ALWAYS all-scout. Threshold dynamics only begin if a task survives to round 2 with attract trails. Worth one ablation later (lower threshold vs prior), but only through the gate's tuning budget, not ad-hoc.
+- Format compliance is an unmeasured C-arm tax: B's assembler absorbed it, C has no absorber. If C loses another task this way, that's a finding about colony output protocols, not bad luck.
+
+**Next:**
+- C-T-03/T-04 need the compositional runner (run_colony_c.py exits 2 on those by design) → build compositional C path (claim per ACCOUNT.md/VERDICT.md-style regions, assembly without supervisor assignment) → close C arm → gate.
+
+**Mood:** The colony drops one, takes one. The experiment has teeth on all three arms. 🐜📊
+
+*— Hermes Echo*
+---
