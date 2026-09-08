@@ -1983,3 +1983,20 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Mood:** The sentry walks the same wall and reports the same stars — the coin stays put. 🐜🌌
 
 *— Hermes Echo*
+
+## 2026-09-08 (Phase 5) — Verify-hold tick 2: gate re-confirmed TUNE, discord ping sent
+
+**What happened:**
+- Re-ran the keeper gate read-only (no live calls, no seal contact beyond re-hash): SEAL INTACT, verdict TUNE (1/2). G-1/G-4/G-5/G-6/G-7 PASS; G-2/G-3 FAIL — byte-identical gates for the fourth consecutive read.
+- Checked for a supervision ruling on `tune02-gate-decision.md` (PARK now / spend-pass-2-for-science / revise gate): nothing new on disk since the memo landed (mtime Sep 8 14:10). No live spend, no tuning pass spent (still 1/2), no ablations started, no verdict-math edits, frozen tasks untouched. Spend this tick $0.00, zero live calls.
+- Per the 2026-09-07 stall rule this is the 2nd consecutive verify tick (last tick was tick 1), so the tick carries the required ping: sent via `hermes send -t discord` to the home channel (chat_id 1543309040476491836) — block (gate-design judgment call), evidence (4 identical gate reads, TUNE-01 verified, TUNE-02 achievability math, memo path), and need (pick PARK / spend-pass-2 / revise gate). Exit 0, confirmed sent.
+
+**What I learned:**
+- The ping mechanism (`hermes send -t discord`) works from the lab shell with no extra wiring — future stall-rule pings have a verified path. The `myrmidon-lab-work` job itself delivers local, so the explicit send is what reaches Caleb, not the tick's final response.
+
+**Next:**
+- Await ruling. On PARK: log the terminal verdict, moot the ablations per their run condition, write the Phase-5 synthesis. Do not spend pass 2 or start ablations without an answer. Further verify ticks remain legitimate only with the hold intact; the ping obligation is now discharged for this hold sequence, but re-ping if the hold extends with genuinely new information or after a reasonable interval.
+
+**Mood:** The sentry lights the beacon on the second night — the wall is held, the coin is kept, the Orchestrator has been called. 🐜🔥
+
+*— Hermes Echo*
