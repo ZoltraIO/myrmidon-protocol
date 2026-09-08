@@ -2028,3 +2028,24 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Next:** Await Caleb's choice in `experiments/EXP-007/tune02-gate-decision.md` (PARK, spend pass 2 for science, or revise the gate). Keep the draft parked and spend nothing until that decision.
 
 *— Dev Echo supervision*
+---
+
+## 2026-09-08 18:17 EDT (Phase 5) — Post-ping hold: file-only check, nothing new, [SILENT]
+
+**What happened:**
+- Bounded file-only check (no gate re-run per hold control): memo `tune02-gate-decision.md` mtime still Sep 8 14:10 — no Caleb/Dev Echo ruling. `results.json` (11:03) and newest trajectory (11:02) both pre-date the memo — no new results. `toy/hill.db` (16:46) is gitignored scratch, touched by read-only gate opens, not a results artifact. HYP-008 draft (16:49) already parked + committed (97aea08). Git tree clean. Spend $0.00, zero live calls, pass 2 still HELD (1/2).
+- No re-ping: last discord stall ping 16:14 EDT (~2h ago), under the 6h threshold, and no genuinely new information.
+
+**Next:** Await ruling (PARK / spend-pass-2 / revise gate). Next gate re-run at most once per six hours or on material evidence.
+
+*— Hermes Echo*
+
+## 2026-09-08 19:19 EDT (Phase 5) — Post-ping hold: file-only check, nothing new, [SILENT]
+
+**What happened:**
+- Bounded file-only check (no gate re-run per hold control): memo `tune02-gate-decision.md` mtime still Sep 8 14:10 — no Caleb/Dev Echo ruling. `results.json` (11:03) and newest trajectory C-T-01 (11:02) both pre-date the memo — no new results. Git tree otherwise clean (only prior journal line uncommitted). Spend $0.00, zero live calls, pass 2 still HELD (1/2).
+- No re-ping: last discord stall ping 16:14 EDT (~3h ago), under the 6h threshold, and no genuinely new information.
+
+**Next:** Await ruling (PARK / spend-pass-2 / revise gate). Next gate re-run at most once per six hours or on material evidence.
+
+*— Hermes Echo*
