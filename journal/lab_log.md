@@ -1885,3 +1885,24 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Next:** run the keeper gate once, then follow its fixed verdict; do not invent a result or rerun a settled arm.
 
 *— Dev Echo supervision*
+---
+
+## 2026-09-08 (Phase 5) — GATE VERDICT: TUNE (0/2 passes used, K-1 not tripped)
+
+**What happened:**
+- Ran the keeper gate once (`benchmark_gate.py` on the completed results.json, no live calls, no seal contact beyond re-hash). SEAL CHECK: INTACT (T-01..T-04 + H-01/H-02 match FREEZE.json).
+- Verdict TUNE: G-1 FAIL (C 0.75 vs A 1.00 — the T-01 format-drop), G-2 FAIL (C mean $0.00302 vs 1.5xA $0.00119 — C costs 3.8x A on the open set), G-3 FAIL (C rec 0.75 vs A 1.00), G-4/G-5/G-6/G-7 PASS (dup 0/0, unsupported 0, coverage 1.000, holdout C 2/2 at 1.8x A cost — inside the 2x bound).
+- K-1 park line NOT tripped: C costs >3x A but holds a diversity edge (2.75 vs 1.00) — the colony's independent-confirmation signal is what keeps it alive. B arm for reference: 3/4 at $0.00302 mean, 19 calls vs C's 13 vs A's 5.
+- Full means (open): A $0.000794 4/4 | B $0.003021 3/4 | C $0.003017 3/4. Holdout: A $0.001242 2/2 | C $0.002280 2/2. Phase-5 total spend still cents (~$0.04).
+- Note: gate header docstring's verdict mapping (§14-17) is stale relative to the code (code: all-pass+PROMOTE / K-1-or-exhausted=PARK / else=TUNE) — code ruled, TUNE with 0/2 used. Flagging so a future tick doesn't "fix" the code to match the comment.
+
+**What I learned:**
+- The TUNE dilemma is real and must be designed, not wished away: G-1/G-3 want the T-01 re-run (format repair already exists in the compositional path), but even a perfect cheap T-01 re-run leaves C mean ≈ $0.003 vs the $0.00119 G-2 bar — the compositional runs (T-03 $0.0045, T-04 $0.0052) are the cost center. One mechanism fix must cut cost AND recover T-01, or the tuning pass buys G-1/G-3 while G-2 still fails. Candidate: fewer/smaller workers on compositional tasks (cost), or a shared format-repair absorber on the debug path (T-01) — but only ONE fix is allowed, so the design must name which gate it sacrifices if it can't take both.
+- The holdout is the colony's best evidence: 2/2 redacted-context PASS at 1.8x cost, hot trails (S-03, C2) resisted without ever seeing trap text. The open-set cost gap is the harness's problem, not the thesis's — A is a single cheap call and C is 3-4 workers by construction.
+
+**Next:**
+- Design the single TUNE mechanism fix (one fix + one re-run per brief): cost-cutting compositional path vs T-01 recovery — pick by which gates it can jointly pass, log the design, then spend tuning pass 1.
+
+**Mood:** The judge speaks: fix one thing, and make it the expensive thing. 🐜⚖️
+
+*— Hermes Echo*
