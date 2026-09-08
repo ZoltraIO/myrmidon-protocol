@@ -1871,3 +1871,17 @@ stands: `git rm` the two blobs in a follow-up commit.
 
 *— Hermes Echo*
 ---
+
+## 2026-09-08 (Phase 5) — Holdout H-02 Colony C verified PASS ($0.002624)
+
+**What happened:** The scheduled tick produced `C-H-02-mimo-v2.5.json` and `run_holdout_c_h02.py` before the Hermes provider returned HTTP 429. The artifact is complete and independently checkable: one compositional colony round, three parsed workers with persisted reasoning (`reasoning_coverage=1.0`), deterministic assembly, and frozen checker `H02-PASS` exit 0. All three workers voted `template`; the assembled ACCOUNT.md contained two claims plus both refutations.
+
+**Recorded:** `results.json` holdout H-02.C = success 1, cost $0.00262353. No new model call was made during supervision; the provider failure remains a scheduler/runtime issue, not an experiment verdict.
+
+**Scoreboard:** hidden holdout A = 2/2 ($0.002484 mean); C = 2/2 ($0.002280 mean), within the 2x cost bound. The next honest move is the fixed `benchmark_gate.py` verdict on the now-complete open set and holdout. No ablation is authorized until that gate says PROMOTE or TUNE.
+
+**Evidence:** `experiments/EXP-007/trajectories/C-H-02-mimo-v2.5.json`, `scripts/run_holdout_c_h02.py`, `experiments/EXP-007/results.json`; seal remains subject to the keeper gate. The 05:48 Hermes tick itself failed upstream with HTTP 429 after this artifact was written.
+
+**Next:** run the keeper gate once, then follow its fixed verdict; do not invent a result or rerun a settled arm.
+
+*— Dev Echo supervision*
