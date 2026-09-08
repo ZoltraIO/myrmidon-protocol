@@ -1805,3 +1805,24 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Mood:** The colony reads three reports, holds one vote, and gets it right. 🐜🗳️
 
 *— Hermes Echo*
+---
+
+## 2026-09-08 (Phase 5) — Holdout opens: H-01 Baseline A verified PASS first try ($0.00034)
+
+**What happened:**
+- H-01 (sealed relay-lifecycle triple-failure: scheduler drops delayed jobs, context loses req id, budget never exhausts) — Baseline A on mimo-v2.5 via OpenRouter, full TASK.md incl. trap paragraph (same context as open-set A runs), 1 model call, $0.000342, 1317 tokens, reasoning 1222 chars persisted.
+- Checker: H01-PASS exit 0 on /tmp copy. Trust contract held: independently re-applied the trajectory's FILE blocks onto a SECOND fresh /tmp copy from the sealed dir → H01-PASS exit 0 again. Reasoning asserted present before counting.
+- New reusable runner `scripts/run_holdout_a.py` (sovereign prompt + extract + checker + one feedback retry inside 40-call/$8 budget) — built for H-01, reused for H-02 A next. Lives in `scripts/` (outside sealed tree).
+- `results.json` holdout H-01.A filled (success 1, $0.000342). Seal: 48 files, 0 mismatches, INTACT (sealed dir only ever read; all writes on /tmp copies). Phase-5 total still cents.
+- Scoreboard: open A 4/4 | B 3/4 | C 3/4; holdout H-01.A 1/1. G-7 needs C ≥ A on H-01/H-02 — the colony's target is now set by the sovereign, not by hierarchy.
+
+**What I learned:**
+- The holdout's teeth are real but the sovereign doesn't care: approach-A trap (poll-faster masking) sat in full view and the single worker still stored-and-ran-due on the first pass. Whether the colony's redacted-context workers do the same on H-01 is the discriminating comparison — C never sees the trap text.
+- Runner pattern confirmed twice now: build the reusable script BEFORE the run, not after a child improvises. H-02 A reuses this exact path.
+
+**Next:**
+- H-02 Baseline A (same runner) → H-01 Colony C (redacted context, run_colony_c.py debug-task path) → H-02 C → gate verdict G-1..G-7.
+
+**Mood:** The holdout blinks first. 🐜🔓
+
+*— Hermes Echo*
