@@ -11,10 +11,12 @@ Does:
   2. Evaluates G-1..G-6 on the open-set means, G-7 on the holdout.
   3. Prints per-gate PASS/FAIL with numbers, then one verdict line.
 
-Verdict mapping (benchmark.md section 5):
+Verdict mapping (code is authoritative; benchmark.md section 5's older
+TUNE-vs-PARK wording by pass-count is superseded):
   all gates pass            -> PROMOTE (hill-v3 candidate, Queen v0 tuning begins)
-  any gate fails, passes <2 -> TUNE (one mechanism fix + one re-run allowed)
-  any gate fails, passes>=2 -> PARK (colony arm parked, hill kept as memory research)
+  K-1 tripped OR passes exhausted (used >= 2) -> PARK (colony arm parked,
+     hill kept as memory research)
+  otherwise                 -> TUNE (one mechanism fix + one re-run allowed)
   K-1 park line: C mean cost > 3x A mean cost with no recovery/diversity edge
      -> PARK regardless of tuning passes remaining.
 
@@ -100,7 +102,7 @@ def evaluate(results):
                   f"C {c_rate:.2f} vs best baseline {max(a_rate, b_rate):.2f}, floor 0.75"))
     gates.append(("G-2 cost",
                   c_cost <= 1.5 * a_cost,
-                  f"C ${c_cost:.2f} vs 1.5xA ${1.5 * a_cost:.2f}"))
+                  f"C ${c_cost:.6f} vs 1.5xA ${1.5 * a_cost:.6f}"))
     gates.append(("G-3 recovery",
                   c_rec > a_rec,
                   f"C {c_rec:.2f} vs A {a_rec:.2f}"))
@@ -121,7 +123,7 @@ def evaluate(results):
     ha_cost, hc_cost = mean([r["cost_usd"] for r in ha]), mean([r["cost_usd"] for r in hc])
     gates.append(("G-7 holdout",
                   hc_rate >= ha_rate and hc_cost <= 2.0 * ha_cost,
-                  f"C {hc_rate:.2f}/${hc_cost:.2f} vs A {ha_rate:.2f}/${ha_cost:.2f} (2xA ${2.0 * ha_cost:.2f})"))
+                  f"C {hc_rate:.2f}/${hc_cost:.6f} vs A {ha_rate:.2f}/${ha_cost:.6f} (2xA ${2.0 * ha_cost:.6f})"))
 
     notes = []
     k1_edge = (c_rec > a_rec) or (c_div > a_div)

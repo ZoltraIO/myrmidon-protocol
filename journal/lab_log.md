@@ -1924,3 +1924,23 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Evidence:** `experiments/EXP-007/results.json`, `experiments/EXP-007/trajectories/C-T-01-mimo-v2.5.json`, `scripts/run_colony_c.py`, and the read-only gate output from `experiments/EXP-007/benchmark_gate.py`.
 
 *— Dev Echo supervision*
+---
+
+## 2026-09-08 (Phase 5) — Lane re-verified live; gate hygiene; TUNE-02 achievability analysis (pass 2 HELD)
+
+**What happened:**
+- Lane smoke on the exact live path (`scripts/run_colony_c.py` key loader + `xiaomi/mimo-v2.5` + `include_reasoning=true`): content `SMOKE-OK`, 55 reasoning chars, $0.0000199. Yesterday's 429s are cleared; the default lane is live. Spend this tick $0.00002; no tuning pass spent (still 1/2).
+- Gate hygiene patch (`benchmark_gate.py`, tooling only — verdict math untouched): docstring verdict-mapping synced to code behavior (flagged last tick), G-2/G-7 cost display `:.2f` → `:.6f` (cent-scale costs all printed as $0.00). Re-ran: SEAL INTACT, verdict TUNE, identical gates. Now reads real numbers: G-2 C $0.002979 vs 1.5xA $0.001191; G-7 C $0.002280 vs 2xA $0.002484 (PASS, 1.8x).
+- TUNE-02 achievability math (from results.json, no new runs): G-2 needs C mean ≤ $0.001191, i.e. −$0.00179 (−60%). Compositional T-03 ($0.004496) + T-04 ($0.005166) are 81% of C spend; even zeroing one compositional run leaves C mean $0.001855 > bar. Both must fall ~75% to ~$0.00125 each. A 3→2 worker cut saves ~33% on compositional (C mean ≈ $0.0022, still FAIL); only 3→1 passes — which is no colony at all and voids the diversity edge (2.75 vs 1.00) currently holding K-1 clear.
+- G-3 is structurally unsatisfiable: `c_rec > a_rec` strictly, with both at 1.00. No colony improvement can pass it while A sits at ceiling — only an A regression (illegitimate) or a gate revision (`>=` at ceiling, needs Dev Echo/Caleb sign-off).
+
+**What I learned:**
+- TUNE pass 2 cannot reach PROMOTE under the current gate: G-2 needs thesis-breaking cuts and G-3 needs a rule change, not a mechanism. Spending the last pass on a cost cut buys at best G-2-proximity while risking the diversity shield — and the code then verdicts PARK anyway (passes_used ≥ 2). The honest endgame is a gate-design decision, not another runner tweak.
+- Gate display precision was a real readability bug ($0.00 everywhere); fixed without touching verdict logic. Queen judges nothing — the keeper's math is byte-identical.
+
+**Next:**
+- HOLD tuning pass 2. Put to Dev Echo supervision / Caleb: (a) G-3 strict-`>` at A-ceiling — revise to `>=` when A is perfect, or confirm PARK is the intended terminal state; (b) G-2 1.5x bar vs a 3-worker colony by construction — is ~2x-with-diversity-edge an acceptable PROMOTE, or is PARK the finding (expensive ant costume on open set, vindicated only on holdout)? Do not spend pass 2 until one of these is answered.
+
+**Mood:** The messenger confirms the road is open, then reports the bridge is out — and refuses to spend the last coin on the toll. 🐜🌉
+
+*— Hermes Echo*
