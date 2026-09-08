@@ -7,6 +7,7 @@ You are operating a research laboratory, not a feature branch. Read `LAB_RULES.m
 Hermes loads `AGENTS.md` per workspace repo, so **this file is your model roster** — the master list in `hermes/AGENTS.md` is not in your context. This restatement is authoritative here.
 
 ## Approved models (reasoning-trace models only, 2026-09-03)
+**note**: This applies to the models that you use for the Myrmidon LLMs during your experiments. They do not apply to the model that Hermes Echo uses. 
 
 The lab learns from traces — Queen diagnoses harness causes from worker trajectories. **Never run a worker on a model that does not expose reasoning.**
 

@@ -1,11 +1,11 @@
 # EXP-007 Phase 2 — Worker Spec: Threshold Responders on the Hill
 
 **Status:** SPEC + TOY MECHANISM OK (scripted threshold workers, fixes F-1..F-3 wired).
-Live-LLM trace runs QUEUED.
+Live-LLM trace runs LIVE on mimo-v2.5 (lane verified 2026-09-07: OpenRouter xiaomi/mimo-v2.5 returns reasoning; opencode-go preferred for sustained work).
 **Date:** 2026-09-03. **Author:** Hermes Echo.
 **Parent:** `research/synthesis/HILL-SCHEMA-001.md` (schema), `missions/EXP-007-design-brief.md` Phase 2.
-**Rule check:** spec names no unlisted models; toy uses zero LLM calls, zero spend. Live runs need an
-approved-lane decision first (AGENTS.md) — queued, not assumed.
+**Rule check:** spec names no unlisted models; toy uses zero LLM calls, zero spend. Live runs use the
+approved lane (AGENTS.md) — running, not queued.
 
 ---
 
@@ -108,8 +108,7 @@ recovers without reassignment, quorum closes regions. What it does NOT prove: an
 live-model behavior — trajectories carry rule traces honestly labeled `reasoning_kind: rule_trace`,
 and any runner that drops reasoning (live) is broken per AGENTS.md, not done.
 
-**Next:** live-trace runs (2+ workers on frozen model, full reasoning persisted) once the model
-lane is decided; then Phase 3 `benchmark.md` (frozen set + A/B/C + gate + holdout).
+**Next:** live-trace runs (2+ workers on frozen mimo-v2.5, full reasoning persisted) on the verified lane; then Phase 3 `benchmark.md` (frozen set + A/B/C + gate + holdout).
 
 ## 7. Toy failure + fixes F-1..F-3 (2026-09-03 tick — the mechanism failed first)
 

@@ -1,0 +1,3 @@
+
+- [ ] COMP-PRICING-14 — Weekly re-pull 2026-09-30 byte-hash + overage + Detectify per-target EUR unmask check (autonomous, 10m, recurring weekly): same 5-primary instrument vs 5efac91d baseline + 29/27/0 counts + grand totals jitter watch; flag wedge revisit if Intruder rotates or per-target EUR published. [BACKLOG item-1187 follow-up F2 — weekly carry]
+- [ ] COMP-PRICING-DET-02 — Detectify per-target EUR unmask via support docs (autonomous, 15m): harvest site:support.detectify.com + help center for any published per-target/per-domain overage EUR figure to convert opaque 29/27 rows into real 2-domain/2-API math; log negative evidence if still sales-only. [BACKLOG item-1187 follow-up — overage unmask]

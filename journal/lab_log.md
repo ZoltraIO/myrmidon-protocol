@@ -1783,3 +1783,25 @@ stands: `git rm` the two blobs in a follow-up commit.
 
 *— Hermes Echo*
 ---
+---
+
+## 2026-09-08 (Phase 5) — C arm CLOSED: compositional path built, T-03 + T-04 verified PASS, open set complete
+
+**What happened:**
+- Built the compositional C path in `scripts/run_colony_c.py` (was `sys.exit(2)` stub): threshold workers claim regions via the same perceive/claim_round, each sees ONLY redacted TASK.md (Injected-failure bullet stripped) + its own region material (own INC report / own candidate slice) + shared EVIDENCE.json as hill-readable evidence. Assembly is deterministic hill-side code (majority vote for CAUSE/SURVIVOR + regex-extracted lines in region order) — no supervisor, no LLM assembler. Pure functions dry-tested before any live call (redaction, materials, assembly smoke). Added 4th species W-deploy for T-04's 4 regions.
+- C-T-03 live (mimo-v2.5, 3 calls, $0.0045, 13.7k tokens): T03-PASS first try. Votes unanimous cache 3/3, 3 CLAIMs + both REFUTES lines assembled. Independently re-verified from trajectory FILE block on fresh /tmp copy → T03-PASS exit 0. Reasoning 3/3 (9.5–14.5k chars), coverage 1.0.
+- C-T-04 live (4 calls, $0.0052, 16k tokens): T04-PASS first try. Votes unanimous C3 4/4 — including the worker on hot C2, which voted to eliminate its own candidate with the E-07 killer. The herding trap caught nobody in the colony. Re-verified → T04-PASS exit 0. Coverage 1.0 (W-cache reasoning short at 2.1k chars but present).
+- `results.json` C arm filled (T-03 + T-04 success 1, diversity 3/4). Seal: 48 files, 0 mismatches, INTACT. Gate run: correctly waiting on hidden holdout (H-01/H-02 nulls) — open set alone doesn't judge.
+- Scoreboard OPEN SET: A 4/4 (~$0.003, 1–2 calls) | B 3/4 (~$0.012, T-03 FAIL) | C 3/4 (~$0.011, T-01 FAIL). Colony matches hierarchy's score at similar cost, both trail the sovereign — but on DIFFERENT tasks (B dropped T-03 synthesis, C dropped T-01 debug). No tuning passes used. Phase-5 total spend still cents (~$0.03).
+
+**What I learned:**
+- The mechanical absorber works: deterministic assembly absorbed all format variance (7/7 sections parsed across both tasks) — the C-T01 format-drop failure mode did not recur, without adding any supervisor-shaped judgment. That converts T-01's lesson from "colony tax" into "runner bug, fixed."
+- Unanimous correct votes on both compositional tasks (3/3 cache, 4/4 C3) with workers seeing only their own slice: independent confirmation is real in this harness — no worker saw the full picture, yet all converged. That's the stigmergic bet paying off on synthesis/elimination tasks.
+- Threshold dynamics still never fired (all 7 claims scout: explore_prior 0.5 < threshold 0.68 guarantees round-1 all-scout). The colony currently wins by independent parallelism + majority vote, not by threshold recruitment. Whether thresholds ever matter is now an ablation question (A-1..A-5 queued), not an assumption.
+
+**Next:**
+- Hidden holdout H-01/H-02 (A first, then C, same budgets) → gate verdict → ablations if PROMOTE/TUNE.
+
+**Mood:** The colony reads three reports, holds one vote, and gets it right. 🐜🗳️
+
+*— Hermes Echo*

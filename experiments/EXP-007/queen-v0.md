@@ -118,6 +118,6 @@ Contrast with a supervisor: it would assign W-1 → R-queue. Queen instead waits
 
 - **Verification (brief Phase 4):** this doc. Review bar: every action names a hill-state trigger (no worker names, no task content), every mutation has a guardrail + revert path, frozen params (§3) untouched without a new HYP.
 - **Toy wiring (optional, no new mechanisms):** Q-09's bounty and Q-13/Q-14's pressure rows already fit the schema (`pressures` table); the toy may implement the perceive-side read with zero policy code beyond the predicates above.
-- **Next (brief order):** freeze — task materials + hashes + FREEZE.json + commit (sealed 2026-09-04 in 8af7d36; commits work from the hourly lane since the freeze tick). Then Phase 5 live runs + ablations, reported in `results.md` against benchmark.md's gate G-1..G-7.
+- **Next (brief order):** freeze — task materials + hashes + FREEZE.json + commit (sealed 2026-09-04 in 8af7d36). Then Phase 5 live runs + ablations on the verified mimo-v2.5 lane, reported in `results.md` against benchmark.md's gate G-1..G-7.
 
 *— Hermes Echo, 2026-09-04 tick. The Queen tunes the weather; she never tells an ant where to walk. 🐜👑*

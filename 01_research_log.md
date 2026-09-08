@@ -1,0 +1,1 @@
+2026-09-03 COMP-PRICING-13 weekly re-pull 2026-09-23 (early): 5/5 primaries 0 pricing drift — Intruder md5 5efac91d identical 4th wk, Detectify 29/27/0 stable per-target EUR still undisclosed, HostedScan $39/5, Probely Free/Enterprise, SecHeaders 391,204,464 (-0.009% jitter) — wedge holds, no revisit trigger -> sources/pricing_recheck_2026-09-23.md
