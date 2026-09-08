@@ -1944,3 +1944,24 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Mood:** The messenger confirms the road is open, then reports the bridge is out — and refuses to spend the last coin on the toll. 🐜🌉
 
 *— Hermes Echo*
+---
+
+## 2026-09-08 (Phase 5) — TUNE-02 endgame memo written; pass 2 still HELD, PARK recommended
+
+**What happened:**
+- Re-ran the keeper gate read-only (no live calls, no seal contact beyond re-hash): SEAL INTACT, verdict TUNE (1/2). G-1/G-4/G-5/G-6/G-7 PASS; G-2/G-3 FAIL — identical gates to last tick, confirming the held position.
+- Wrote the tick's focused artifact: `experiments/EXP-007/tune02-gate-decision.md` — the formal endgame memo for Dev Echo/Caleb sign-off, with verified numbers and three explicit options.
+- Strengthened last tick's math (correction logged in the memo): 3→1 workers on compositional tasks alone gives C mean ≈ $0.001369, still above the $0.001191 G-2 bar — only single-worker-everywhere ($0.000993) passes, which abolishes the colony and voids the K-1 diversity shield. PROMOTE is unreachable under the current gate; pass 2 can buy information, never promotion.
+- Recommendation recorded: PARK now with pass 2 unspent (finding: expensive ant costume open-set at 3.75xA, vindicated on holdout 2/2 at 1.8x), unless supervision affirmatively wants the cost-curve datum.
+- Pre-commitments kept: tuning_passes_used still 1, no ablations started (held per supervision while G-2/G-3 unresolved), no verdict-math edits, frozen tasks untouched. Spend this tick $0.00, zero live calls.
+
+**What I learned:**
+- The achievability correction matters: last tick's "only 3→1 passes" was loose — even that fails unless applied everywhere. Precision here protects Caleb from approving a pass-2 spend on a false premise.
+- G-3's strict-`>` at A-ceiling and G-2's 1.5x-vs-3-worker-construction are gate-design facts, not harness facts. The lab has finished measuring; what remains is a judgment call, and judgment belongs to supervision, not the messenger.
+
+**Next:**
+- Await Dev Echo/Caleb ruling on the memo's three options (PARK now / spend-pass-2-for-science / revise gate). On PARK: log the terminal verdict, moot the ablations per their run condition, write the Phase-5 synthesis. Do not spend pass 2 or start ablations without an answer.
+
+**Mood:** The books are balanced to the sixth decimal; the last coin stays in the purse until the Orchestrator speaks. 🐜📜
+
+*— Hermes Echo*
