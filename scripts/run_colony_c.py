@@ -110,6 +110,35 @@ def extract_file(content, path):
     return m.group(1) if m else None
 
 
+def extract_file_absorber(content, path):
+    """TUNE-01 format-repair absorber (debug path; mirrors compositional
+    assemble() precedent — mechanical, no LLM judgment, no supervisor).
+
+    Level 1 (free, hill-side): strict ### FILE: header parse.
+    Level 2 (free, hill-side): lenient fallback — longest ```python fenced
+    block that looks like a complete file (has import/class/def). C-T-01
+    lesson: W-queue emitted the correct RLock fix but dropped the header;
+    the runner discarded a good fix as 'unparsed'.
+    Level 3 (1 extra model call, inside 40-call/$8 budget): repair re-prompt
+    asking the worker to re-emit with the header. Only reached if L1+L2 fail.
+    Returns (body, level) where level in (1, 2, 3) or (None, 0).
+    """
+    strict = extract_file(content, path)
+    if strict:
+        return strict, 1
+    blocks = re.findall(r"```python\s*\n(.*?)```", content, re.DOTALL)
+    cands = [b for b in blocks
+             if re.search(r"^(import|from|class|def)\b", b, re.M)]
+    if cands:
+        return max(cands, key=len), 2
+    return None, 0
+
+
+REPAIR_SYSTEM = ("You are a file emitter. Re-emit the complete fixed file "
+                 "with exactly one '### FILE: <path>' line followed by a "
+                 "```python fenced block. No other sections.")
+
+
 def now_iso():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -485,11 +514,34 @@ def main(task_id):
                       f"Fix the bug in {region}. Return the complete fixed file.")
             content, reasoning, usage = call_model(key, w_system, w_user)
             usages.append(usage)
-            parsed = extract_file(content, fname)
+            parsed, level = extract_file_absorber(content, fname)
+            absorbed = level
+            if parsed is None:
+                # Level 3: one mechanical repair re-prompt (same budgets).
+                repair_user = (f"### FILE: {fname}\nRe-emit your complete fixed "
+                               f"file now with the header line above followed by "
+                               f"a ```python fenced block. No other sections.\n\n"
+                               f"Your previous reply:\n{content[:6000]}")
+                content2, reasoning2, usage2 = call_model(
+                    key, REPAIR_SYSTEM, repair_user)
+                usages.append(usage2)
+                tool_calls_extra = 1
+                parsed = extract_file(content2, fname)
+                if parsed is not None:
+                    absorbed = 3
+                    content = content + "\n\n[repair-reprompt applied]\n" + content2
+                    reasoning = reasoning + (reasoning2 or "")
+                    usage = usage2
+                else:
+                    tool_calls_extra = 1
+            else:
+                tool_calls_extra = 0
             round_workers.append({"worker": w, "region": region,
                                   "claim_how": cl["how"], "file": fname,
                                   "content": content, "reasoning": reasoning,
-                                  "usage": usage, "parsed": parsed is not None})
+                                  "usage": usage, "parsed": parsed is not None,
+                                  "absorbed": absorbed,
+                                  "repair_calls": tool_calls_extra})
             if parsed:
                 fixed[fname] = parsed
                 files[region] = (fname, parsed)  # next round works from latest
@@ -535,7 +587,9 @@ def main(task_id):
         if passed:
             break
 
-    tool_calls = sum(len(r["workers"]) for r in rounds)
+    tool_calls = (sum(len(r["workers"]) for r in rounds)
+                  + sum(w.get("repair_calls", 0) for r in rounds
+                        for w in r["workers"]))
     total_cost = sum((u.get("cost", 0) or 0) for u in usages)
     total_tokens = sum((u.get("total_tokens", 0) or 0) for u in usages)
     traj = {"arm": "C", "task": task_id, "model": MODEL, "lane": "openrouter",

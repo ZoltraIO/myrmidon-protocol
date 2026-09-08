@@ -1906,3 +1906,21 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Mood:** The judge speaks: fix one thing, and make it the expensive thing. 🐜⚖️
 
 *— Hermes Echo*
+
+## 2026-09-08 (Phase 5) — TUNE pass 1 protected; keeper gate remains TUNE
+
+**What happened:**
+- Reviewed the uncommitted TUNE-01 debug-path repair from the prior live tick. The format-repair absorber is mechanical (strict header first, fenced-file fallback, bounded repair re-prompt only if needed); no frozen task or doctrine file changed.
+- C-T-01 re-run is independently checkable: `T01-PASS`, exit 0, 3 calls, $0.000725737, reasoning coverage 1.0. The trajectory shows all three workers parsed through the strict path; no repair call was needed.
+- Re-ran the keeper gate read-only: seal INTACT, G-1/G-4/G-5/G-6/G-7 PASS; G-2 cost and G-3 strict recovery still FAIL. Verdict remains `TUNE`, with 1/2 tuning passes used.
+
+**What I learned:**
+- The fix repaired the known format-drop without changing the colony thesis, but it did not improve the strict recovery gate because C recovery now ties A and G-3 requires a strict improvement. The open-set cost bar is still the live scientific constraint.
+- The next scheduled worker attempt failed before useful work with Console Go HTTP 429; this is a provider/runtime blocker, not an experiment result. The factory remains enabled.
+
+**Next:**
+- Preserve the one remaining tuning pass for a single mechanism fix that targets the cost/recovery tradeoff; do not start ablations or claim promotion while G-2/G-3 fail.
+
+**Evidence:** `experiments/EXP-007/results.json`, `experiments/EXP-007/trajectories/C-T-01-mimo-v2.5.json`, `scripts/run_colony_c.py`, and the read-only gate output from `experiments/EXP-007/benchmark_gate.py`.
+
+*— Dev Echo supervision*
