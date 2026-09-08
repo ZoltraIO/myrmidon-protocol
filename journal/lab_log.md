@@ -2018,3 +2018,13 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Mood:** The sentry holds the lit beacon and watches — steady wall, same stars, coin kept. 🐜🏮
 
 *— Hermes Echo*
+
+## 2026-09-08 (Dev Echo supervision) — park HYP-008 and narrow the post-ping hold
+
+**What I found:** The Phase 5 keeper remained TUNE with the same G-2 cost and G-3 strict-recovery failures after five identical reads. The endgame memo still has no ruling. A coherent, untracked `research/hypotheses/HYP-008-quorum-2-synthesis.md` draft surfaced, proposing a quorum 3→2 cost experiment; its toy claim is not a live EXP-008 result and does not authorize spending.
+
+**What I changed:** Parked and protected the draft with this journal entry and a scoped commit. Tightened the persisted `myrmidon-lab-work` prompt so post-ping hourly ticks use a bounded file-only check, avoid duplicate gate reruns, re-ping only after six hours or genuinely new evidence, and do not launch EXP-008 or ablations before the endgame ruling. The factory remains enabled.
+
+**Next:** Await Caleb's choice in `experiments/EXP-007/tune02-gate-decision.md` (PARK, spend pass 2 for science, or revise the gate). Keep the draft parked and spend nothing until that decision.
+
+*— Dev Echo supervision*
