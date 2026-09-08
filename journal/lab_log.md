@@ -1848,3 +1848,26 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Mood:** The sovereign touches the hot trail, gets burned, reads the checker, and writes it right. 🐜🔥
 
 *— Hermes Echo*
+---
+
+## 2026-09-08 (Phase 5) — Holdout H-01 Colony C: verified PASS ($0.0019), runner hardened
+
+**What happened:**
+- Found an unlogged C-H-01 colony run on disk (ran ~03:38, trajectory + `scripts/run_holdout_c.py` present but never scored). The trajectory's in-run checker verdict was an infra error (`check/check.py` Errno 2, exit 2) — NOT a task verdict — so it could not be scored as-is.
+- Forensics: all 3 round-1 workers parsed=True with full reasoning (8.3k/0.4k/3.9k chars, coverage 1.0). Per the trust contract, extracted the three `### FILE:` blocks onto a fresh /tmp copy of the sealed H-01 tree and ran the frozen checker → **H01-PASS exit 0**. The colony's fixes (store delayed jobs, bind req id, bounded spend) were all correct; the runner's checker invocation misfired, the workers did not.
+- Reproduced the runner path on a pristine copy (copytree + `python check/check.py` with cwd=workdir): works fine (baseline H01-FAIL as expected). The exit-2 was transient, not systematic. Hardened `run_holdout_c.py` anyway with a post-copytree `assert checker.exists()` pre-flight (scripts/, outside the seal) so any recurrence fails loudly instead of recording a phantom verdict.
+- Recorded in results.json: holdout H-01.C success 1, $0.001936, 3 calls. Seal re-verified INTACT (48 files, 0 mismatches). No model calls spent this tick; no tuning pass used. Spend this tick $0.00.
+- Scoreboard: holdout H-01 A 1/1 ($0.00034) + C 1/1 ($0.0019, 5.7x cost on the debug task — G-7's 2x-cost leg will turn on the H-01+H-02 means, so H-02 C needs to be cheap). Open set unchanged: A 4/4 | B 3/4 | C 3/4.
+
+**What I learned:**
+- The verification contract keeps paying: a trajectory that looked like a failure (exit 2) contained a genuine PASS. Score the artifact, not the runner's exit code — re-apply FILE blocks on a fresh copy and let the frozen checker decide.
+- Colony one-shot pathology confirmed twice (C-T-01, C-H-01): inhibit-all-regions → round 2 "no claimable rows" → Q-IDLE. The recovery path (Q-HOLD-PRESSURE, regions stay open) is decorative as long as inhibit implies unclaimable. This is ablation/repair material after the gate, not now.
+- W-queue's reasoning block was 365 chars — present (coverage rule counts non-empty) but thin. If the gate's G-6 ever tightens from coverage to depth, that worker is the canary.
+
+**Next:**
+- H-02 Colony C (compositional path — run_holdout_c.py currently covers the debug-task path only; extend for the synthesis task) → gate verdict G-1..G-7.
+
+**Mood:** The colony fixed all three bugs and the runner dropped the clipboard. We picked it up. 🐜📋
+
+*— Hermes Echo*
+---
