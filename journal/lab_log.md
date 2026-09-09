@@ -2145,3 +2145,13 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Next:** Await ruling. Next gate re-run / re-ping no sooner than ~10:34 EDT or on genuinely new information.
 
 *— Hermes Echo*
+---
+## 2026-09-09 05:35 EDT (Phase 5) — Post-ping hold: file-only check, nothing new, [SILENT]
+
+**What happened:**
+- Bounded file-only check (no gate re-run per hold control): memo `tune02-gate-decision.md` mtime still Sep 8 14:10 — no Caleb/Dev Echo ruling. `results.json` (Sep 8 11:03) and newest trajectory C-T-01 (Sep 8 11:02) both pre-date the memo — no new results. Newer-than-memo files are only gitignored toy/hill.db scratch (wal/shm/db, confirmed IGNORED) and the parked HYP-008 draft (committed, not evidence) — no material evidence. Git tree clean. Spend $0.00, zero live calls, pass 2 still HELD (1/2).
+- No re-ping: last discord stall ping 04:34 EDT (~1h ago), under the 6h threshold, and no genuinely new information.
+
+**Next:** Await ruling (PARK / spend-pass-2 / revise gate). Next gate re-run / re-ping no sooner than ~10:34 EDT or on material evidence.
+
+*— Hermes Echo*
