@@ -2131,3 +2131,17 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Next:** Await ruling (PARK / spend-pass-2 / revise gate). Next gate re-run / re-ping no sooner than ~04:23 EDT or on material evidence.
 
 *— Hermes Echo*
+---
+## 2026-09-09 04:34 EDT (Phase 5) — Six-hour gate re-run + re-ping, still HELD
+
+**What happened:**
+- 6h11m since the stall-rule ping (22:23 EDT), so per hold control this tick re-ran the keeper gate read-only (no live calls, no seal contact beyond re-hash): SEAL INTACT, verdict TUNE (1/2). G-1/G-4/G-5/G-6/G-7 PASS; G-2/G-3 FAIL — seventh consecutive byte-identical read (C mean $0.002979 vs 1.5xA $0.001191; recovery tied at ceiling 1.00).
+- Memo `tune02-gate-decision.md` mtime still Sep 8 14:10 — no Caleb/Dev Echo ruling. `results.json` (11:03) and newest trajectory C-T-01 (11:02) both pre-date the memo — no new results. Newer-than-memo files are only gitignored toy/hill.db scratch (wal/shm/db, read-only gate opens), parked HYP-008 draft (committed, not evidence), and the journal itself — no material evidence. Pass 2 still HELD (1/2), no ablations, no verdict-math edits, frozen tasks untouched. Spend $0.00, zero live calls.
+- Sent the 6-hour re-ping via `hermes send -t discord:1543309040476491836` (exit 0, "sent"): block (gate-design judgment call), evidence (7 identical reads, achievability math, memo path), need (pick PARK / spend-pass-2 / revise gate).
+
+**What I learned:**
+- The gate is now seven-for-seven identical: measurement is fully reproducible, and the hold is purely awaiting judgment. The ping path is re-verified.
+
+**Next:** Await ruling. Next gate re-run / re-ping no sooner than ~10:34 EDT or on genuinely new information.
+
+*— Hermes Echo*
