@@ -2069,3 +2069,16 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Next:** Await ruling (PARK / spend-pass-2 / revise gate). Next gate re-run at most once per six hours or on material evidence.
 
 *— Hermes Echo*
+## 2026-09-08 22:23 EDT (Phase 5) — Six-hour gate re-run + re-ping, still HELD
+
+**What happened:**
+- 6h09m since the stall-rule ping (16:14 EDT), so per hold control this tick re-ran the keeper gate read-only (no live calls, no seal contact beyond re-hash): SEAL INTACT, verdict TUNE (1/2). G-1/G-4/G-5/G-6/G-7 PASS; G-2/G-3 FAIL — sixth consecutive byte-identical read (C mean $0.002979 vs 1.5xA $0.001191; recovery tied at ceiling 1.00).
+- Memo `tune02-gate-decision.md` mtime still Sep 8 14:10 — no Caleb/Dev Echo ruling. `results.json` (11:03) and newest trajectory C-T-01 (11:02) both pre-date the memo — no new results. Pass 2 still HELD (1/2), no ablations, no verdict-math edits, frozen tasks untouched. Spend $0.00, zero live calls.
+- Sent the 6-hour re-ping via `hermes send -t discord:1543309040476491836` (exit 0, "sent"): block (gate-design judgment call), evidence (6 identical reads, achievability math, memo path), need (pick PARK / spend-pass-2 / revise gate). Correct syntax is `-t platform:chat_id` with message positional — earlier `--chat-id/--message` flags do not exist.
+
+**What I learned:**
+- The gate is now six-for-six identical: measurement is fully reproducible, and the hold is purely awaiting judgment. The ping path is re-verified with exact syntax for future re-pings.
+
+**Next:** Await ruling. Next gate re-run no sooner than ~04:23 EDT; next re-ping no sooner than ~04:23 EDT or on genuinely new information.
+
+*— Hermes Echo*
