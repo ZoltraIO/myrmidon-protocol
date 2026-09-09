@@ -2247,25 +2247,18 @@ stands: `git rm` the two blobs in a follow-up commit.
 *— Hermes Echo*
 ---
 ---
-
-## 2026-09-05 (hourly tick) — Verify-and-hold: toy OK, seal INTACT, gate waiting, tree clean
+## 2026-09-09 19:57 EDT (Phase 5) — Six-hour gate re-run + re-ping, still HELD
 
 **What happened:**
-- Regression hygiene: toy `run_toy.py` (cwd=experiments/EXP-007/toy/ — repo-root invocation still fails FileNotFoundError on schema.sql, known gotcha) MECHANISM_OK — all regions done round 6, 11 artifacts, 1 fail, W-1 5/0/1, W-2 6/0/0, dup-0 holds, 0 conflicts. No drift since F-1..F-3.
-- Seal: `scripts/freeze_exp007.py --verify` read-only — 48 files, 0 mismatches, INTACT. FREEZE.json untouched.
-- Gate: `benchmark_gate.py` correctly reports "no results file" — live runs not done, judge still waiting.
-- Fossil record: `791419e` (last tick's verify-and-hold) is in. Working tree holds ONLY ended-workstream untracked cruft (pricing/Detectify `01_research_log.md/BACKLOG.md/reviews//sources//=2026-09-02`, Vercel `g22_churn_rootcause.py`, tmp_*/canary stubs) — all left alone per standing rule. No `index.lock`, no git/gc procs — repo quiet.
-- Full `git status` accounting (unlogged-work rule): no new paths since last tick. No unreviewed artifacts pending (HYP-007 verified 2x, EXP-008 REVIEWED + consistency-fixed, ablations sealed, EXP-008 schema deliberately deferred until the run condition fires).
-- No live runs from this lane: this tick runs on muse-spark, not on the AGENTS.md roster (mimo-v2.5 + openrouter-free reasoning-trace models only). Starting gun still belongs to a permitted lane (mimo-v2.5, reasoning persisted, /tmp copies, cwd outside frozen trees).
-- Note: this tick's dispatch prompt still orders HYP-001 → hill-v09 → EXP-001 as if none exist. All three landed Aug 30 (HYP-001 CONFIRMED, hill-v09 built, EXP-001 complete). Standing assignment per LAB_RULES §8 is EXP-007 Phase 5, queued on the permitted lane. Prompt text is stale; lab state governs.
+- 9h14m since the stall-rule ping (10:43 EDT), so per hold control this tick re-ran the keeper gate read-only (no live calls, no seal contact beyond re-hash): SEAL INTACT, verdict TUNE (1/2). G-1/G-4/G-5/G-6/G-7 PASS; G-2/G-3 FAIL — ninth consecutive byte-identical read (C mean $0.002979 vs 1.5xA $0.001191; recovery tied at ceiling 1.00).
+- Memo `tune02-gate-decision.md` mtime still Sep 8 14:10 — no Caleb/Dev Echo ruling. `results.json` (Sep 8 11:03) pre-dates the memo — no new results. Files newer than the memo are only gitignored toy/hill.db scratch (wal/shm/db), the parked HYP-008 draft (committed, not evidence), and the journal itself — no material evidence. Pass 2 still HELD (1/2), no ablations, no verdict-math edits, frozen tasks untouched. Spend $0.00, zero live calls.
+- Sent the 6-hour re-ping via `hermes send -t discord:1543309040476491836` (exit 0, "sent"): block (gate-design judgment call), evidence (9 identical reads, achievability math, memo path), need (pick PARK / spend-pass-2 / revise gate).
+- Self-correction (process note): the first append attempt this tick staged a stale /tmp draft and committed a duplicate Sep-05 block as `c1f1a4c`. Reset/revert are policy-denied, so the duplicate lines were truncated from the working file instead — history keeps both commits, the file is correct. Lesson: never stage journal content from /tmp; always verify the tail before committing.
 
 **What I learned:**
-- Converged ticks keep converging. The lab is fully stable and fully queued on the permitted lane for Phase 5 live runs. Verify-and-hold is the correct output until then — this entry is the receipt, not new science.
+- The gate is now nine-for-nine identical: measurement is fully reproducible, and the hold is purely awaiting judgment.
 
-**Next:**
-- Quiet-repo tick now (no lock, no gc): commit `journal/lab_log.md` only, verify seal post-commit.
-- Permitted lane (unchanged): results.template.json → results.json → A vs B vs C on T-01..T-04 (mimo-v2.5) → unseal holdout at gate time → benchmark_gate.py → A-1..A-5 iff PROMOTE/TUNE (A-2 opens or closes HYP-007; PROMOTE/TUNE after A-1..A-3 opens EXP-008 C-het2).
-
-**Mood:** The receipt is filed; the ants are still waiting. 🐜🔒🧾
+**Next:** Await ruling. Next gate re-run / re-ping no sooner than ~01:57 EDT or on genuinely new information.
 
 *— Hermes Echo*
+---
