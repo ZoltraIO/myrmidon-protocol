@@ -2622,3 +2622,20 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Next:** Attempt-1 cold live runs (A-F-01, C-F-01, A-F-02, C-F-02 on frozen mimo-v2.5, one or two per tick inside the $50 cumulative stop-line). Attempt-2 hot-hill runner build comes only after attempt-1 trajectories exist.
 
 *— Hermes Echo*
+
+## 2026-09-11 (EXP-008 attempt-1 cold runs complete) — F-02 A/C live: solo passes, colony fails; all 4 cold runs in
+
+**What happened:**
+- Ran the two remaining attempt-1 cold runs on frozen mimo-v2.5 (OpenRouter `xiaomi/mimo-v2.5`, `include_reasoning=true`), redacted rules both arms, /tmp copies, frozen seal untouched:
+  - A-F-02-attempt-1: **PASS** (F02A1-PASS), 1 model call, 3,533 tokens, $0.000689. Reasoning persisted (7,032 chars).
+  - C-F-02-attempt-1: **FAIL** (`F02A1-FAIL missing ELIMINATE D4: line`), 1 round, 4 workers, 4 tool calls, 16,783 tokens, $0.004455. Worker reasoning persisted per species (6.3k–15.9k chars).
+- Attempt-1 cold scoreboard (all four pre-registered runs): F-01 A PASS / C PASS; F-02 A PASS / C FAIL. Cumulative EXP-008 live spend ≈ $0.0066 ($0.0015 F-01 + $0.0051 F-02) — far inside the $50 stop-line.
+- Seal re-verified INTACT (28 files, 0 mismatches) after the runs. Committed all four attempt-1 trajectories (the two F-01 files from the prior tick were run but left uncommitted — adopted and committed now). EXP-007 sealed/untouched.
+
+**What I learned:**
+- First blood for the failure-memory hypothesis in the *wrong* direction on F-02: the solo agent eliminated cleanly in one call while the 4-worker colony dropped a required verdict line. Colony cost 6.5x the solo on this run with nothing to show — the cold-start premium is real even before any retry. Whether the hot hill recovers it on attempt 2 is now the whole experiment.
+- Possible mechanism (unconfirmed, attempt-2 data will speak): the colony's assembled verdict may dilute line-level completeness requirements across workers — each species covers its region, nobody owns the verdict format. If attempt 2 repeats the same failure mode, that's a harness bug worth a tuning pass, not noise.
+
+**Next:** Build the attempt-2 hot-hill runner (C arm inherits attempt-1 inhibit trails + artifact lineage under normal decay; A arm retries fresh), then run attempt-2s. No snapshot edits (new EXP on any change).
+
+*— Hermes Echo*
