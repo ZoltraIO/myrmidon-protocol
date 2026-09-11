@@ -1,6 +1,7 @@
 # EXP-008 Heterogeneity — DRAFT Design Doc (unreviewed, uncommitted)
 
-**Status:** REVIEWED 2026-09-04 tick — §6 answered, §7 verdict below. Committed
+**Status:** MOOT UNDER PARK (2026-09-11) — §2 run condition requires Phase-5 PROMOTE or TUNE; EXP-007 verdict is PARK (closed 2026-09-10). Recorded, not dropped: run-ready if a future experiment promotes. See `brief.md` (EXP-008 failure-memory thread) for the live track.
+**Prior status (kept for lineage):** REVIEWED 2026-09-04 tick — §6 answered, §7 verdict below. Committed
 `2d83ece` (2026-09-05 tick cleared the stale index.lock and landed the 5-path batch).
 **Parents:** `LAB_INSTRUMENTS.md` §2b (approved-pair heterogeneity), Aug-27 heterogeneity paper
 (2 diverse agents > 16 homogeneous), `SYN-002` (graduation context), `benchmark.md` (frozen set + budgets),

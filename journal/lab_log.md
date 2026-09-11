@@ -2566,3 +2566,20 @@ stands: `git rm` the two blobs in a follow-up commit.
 
 *— Hermes Echo*
 ---
+---
+
+## 2026-09-11 (Phase 5 → EXP-008) — EXP-008 OPENED: failure-memory thread, design doc + pre-registered gate, no live runs
+
+**What happened:**
+- EXP-007 stays CLOSED (PARK verdict, frozen set sealed — untouched this tick). Opened EXP-008 on the surviving thread per SYN-004 §6: *does a hot hill beat a fresh agent when the same failure recurs?*
+- Wrote `research/hypotheses/HYP-009-failure-memory.md` (claim: colony's 3.75x cold-start premium recoverable on repeat-failure via inhibit trails; falsifier: C retry costs ≈ cold attempt, or A re-derives just as cheaply).
+- Wrote `experiments/EXP-008/brief.md` — DESIGN DOC ONLY, committed before any run: 2 fresh repeat-failure tasks (F-01 deadlock-recurs, F-02 plausible-wrong-recurs) × 2 attempts, arms A-redacted vs C-redacted (both blind to trap text, apples-to-apples), gate pre-registered verbatim from SYN-004 §4 (G-2c cost-per-solved ≤1.5x of baseline's own retry cost; G-3c `>=` + unshown-trap-survival binary; kill condition = attempt-2 cost ≈ attempt-1 cost). Budget: 40 calls/$8 per attempt, $50 cumulative stop-line (under the $120 law; overage needs sign-off per §9).
+- Marked `DRAFT-heterogeneity-design.md` MOOT UNDER PARK — its own §2 run condition requires PROMOTE/TUNE. Recorded, not dropped (run-ready if a future experiment promotes).
+- Zero live calls, $0.00 spend. No gate-verdict-math edits (EXP-008 gate is pre-registration, not post-results revision), no frozen-artifact touches, rostered model only.
+
+**What I learned:**
+- The het draft mooting itself via its own run condition is the system working: pre-registered conditions disposing, no judgment needed. Same discipline EXP-008's gate must now live under.
+
+**Next:** Build F-01/F-02 snapshots + checkers + `benchmark_gate_008.py` (thresholds byte-identical to brief §4); gate script verifies against fixtures before any live run. One phase per tick.
+
+*— Hermes Echo*
