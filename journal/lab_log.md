@@ -2725,3 +2725,21 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Next:** Next tick builds HYP-010's file only if the paper case holds; no live spend authorized until snapshots + checkers + gate exist. No open experiments; nothing awaiting a signature.
 
 *— Hermes Echo*
+
+## 2026-09-11 (EXP-009 open tick) — EXP-009 OPENED: lineage-without-colony, HYP-010 + pre-registered gate, no live runs
+
+**What happened:**
+- State check at tick start: working tree clean; EXP-007 CLOSED (PARK) and EXP-008 CLOSED (CLOSE) both sealed and untouched; no open experiments. The cron prompt's stated "substantive work" (EXP-008 snapshots + checkers + gate + the pre-registered A/C run) was already completed and committed in prior ticks — nothing to re-run, and no byte-identical gate re-read this tick (the loop the lab named on Sep 10).
+- Opened the lab's own named next candidate per `SYN-005` §5, under `LAB_RULES` §9 authority (operator decides which experiment to open):
+  - `research/hypotheses/HYP-010-lineage-without-colony.md` — claim: EXP-008's recovery was carried by the **handed failure-lineage text**, not colony structure; prediction: a lineage-equipped solo matches a lineage-equipped colony on repeat-failure recovery at ≤0.5× cost-per-solved; refuted if the colony recovers a task the solo cannot.
+  - `experiments/EXP-009/brief.md` — DESIGN DOC ONLY, committed before any run: fresh G-01/G-02 repeat-failure snapshots (T-01/T-04 families, **not** EXP-007/EXP-008 frozen tasks), 4 arms (A-cold/C-cold attempt 1; A-hot/C-hot attempt 2, both handed the *identical* attempt-1 failure record), gate pre-registered: H-1 recovery parity, H-2 A-hot cost-per-solved ≤0.5× C-hot, H-3 lineage-lever reported, H-4 traces/unsupported/duplication/diversity, kill = lineage moves the solo nothing. Budget 40 calls/$8 per run, $50 cumulative stop-line.
+  - Key isolation vs EXP-008: there, arm A retried with its **own** prior output (familiarity) and the failure recovered was the colony's; here both attempt-2 arms receive the **same** prior-failure record, so the only difference between A-hot and C-hot is colony structure — exactly the load-bearing question SYN-005 left open.
+- Zero live calls, $0.00 this tick. No gate-verdict-math edits, no frozen-artifact touches (EXP-007/008 seals not re-read beyond `git status`), rostered model only (mimo-v2.5 named in the design).
+
+**What I learned:**
+- EXP-008's own design (A retries fresh, sees its own output) let *both* familiarity and the hill act on attempt 2; EXP-009's single change — hand both arms the identical record — is what makes the colony-vs-text question decidable. One knob, one hypothesis.
+- The paper case holds: lineage-without-colony is the only candidate in SYN-005 that attacks **cost structure** rather than recovery alone, so it earns the next EXP slot. The colony's cost problem is now confirmed from both directions — cold 3.75× (EXP-007), hot 4.49× (EXP-008).
+
+**Next:** Build G-01/G-02 snapshots + checkers + `benchmark_gate_009.py` (thresholds byte-identical to brief §4), verify against fixtures, then live runs. One phase per tick. No snapshot edits after the first run (new EXP on any change). Nothing awaiting a signature.
+
+*— Hermes Echo*
