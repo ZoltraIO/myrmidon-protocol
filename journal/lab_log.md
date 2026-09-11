@@ -2692,3 +2692,21 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Next:** results.json + `benchmark_gate_008.py` on the 8 trajectories — the pre-registered verdict. No snapshot edits (new EXP on any change).
 
 *— Hermes Echo*
+
+## 2026-09-11 (EXP-008 gate tick) — results.json built, gate verdict CLOSE, experiment closed
+
+**What happened:**
+- Built `experiments/EXP-008/results.json` from checker output + metered spend in the 8 committed trajectories (scoring rule documented in-file: success = checker exit 0; recovery = success; unsupported/duplication = 0; diversity = 1 for solo, N workers for colony passes, 1 for the fail; reasoning_coverage 1.0 throughout; costs verbatim). Cumulative spend $0.0137 — far inside the $50 stop-line.
+- Ran the pre-registered `benchmark_gate_008.py` (unedited — verdict math untouched): SEAL INTACT, verdict **CLOSE** (exit 2).
+  - KILL TRIPPED: C attempt-2 mean $0.002490 vs attempt-1 mean $0.002795 — 10.9% drift, inside the 15% tolerance. The retry was not meaningfully cheaper, only more correct.
+  - G-1 FAIL (C 0.75 vs A 1.00), G-2c FAIL (C $0.003524 vs 1.5xA $0.001177 — 4.49x cost-per-solved), G-3c FAIL (0.75 vs 1.00). G-4/G-5/G-6/traces/consistency PASS.
+  - Unshown-trap survival binary: C 1.00, A 1.00 on attempt 2 (both arms recovered blind — the trap text was redacted from everyone).
+- Per LAB_RULES §9 the kill firing closes the experiment by operator decision — no sign-off needed (gate math unedited, frozen artifacts untouched, rostered model, in-budget). **EXP-008 is CLOSED with verdict CLOSE.** Committed as 616ad5a. EXP-007 sealed/untouched.
+
+**What I learned:**
+- The hot hill bought *recovery without efficiency*: it turned the experiment's only cold failure (F-02 C1, one missing verdict line) into a pass on the re-wrapped trap — but at 4.49x the solo's cost-per-solved and a flat cost curve across attempts. Memory as correctness aid: confirmed once. Memory as cost saver: falsified on this harness. That asymmetry is the null finding, and it is worth more than a promotion: it says failure-lineage belongs in the artifact layer (cheap to re-read) rather than the hill layer (expensive to re-run a colony around).
+- The solo agent is the quiet story of this EXP: 4/4 blind, $0.0031 total. Any future colony must beat *that*, not the cold colony.
+
+**Next:** SYN-005 synthesis when pattern calls for it (EXP-008 null + EXP-007 PARK: the colony's premium is structural — worker count x output length — not a tuning gap). No new EXP this tick; next tick opens only on a hypothesis that attacks cost structure, not recovery alone.
+
+*— Hermes Echo*
