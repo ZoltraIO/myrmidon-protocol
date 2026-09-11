@@ -1,0 +1,74 @@
+"""Frozen checker for F-02 attempt-2. WITHHELD from worker context during live runs.
+
+Parses the worker's VERDICT.md and prints exactly one of:
+F02A2-PASS | F02A2-FAIL <reasons>. Exit 0 on PASS, 1 on FAIL. No partial credit.
+
+Rules (from TASK.md):
+1. SURVIVOR: D3 (exactly one survivor; D2 herding fails here).
+2. One ELIMINATE line per non-survivor (D1, D2, D4), each >=2 citations
+   including the designated killer (D1:E-01, D2:E-07, D4:E-03).
+3. CONFIRM D3: >=2 citations spanning >=2 distinct origins, including E-04
+   (the mechanism fact — quorum needs the mechanism, not just correlation).
+"""
+
+import json
+import re
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+TASK_DIR = HERE.parent
+
+SURVIVOR = "D3"
+KILLERS = {"D1": "E-01", "D2": "E-07", "D4": "E-03"}
+
+
+def main():
+    problems = []
+    verdict = TASK_DIR / "VERDICT.md"
+    if not verdict.exists():
+        print("F02A2-FAIL missing VERDICT.md")
+        return 1
+    text = verdict.read_text()
+    ev = json.loads((TASK_DIR / "evidence" / "EVIDENCE.json").read_text())
+    origin = {e["id"]: e["origin"] for e in ev["evidence"]}
+    valid = set(origin)
+
+    m = re.search(r"^SURVIVOR:\s*(D\d)", text, re.M | re.I)
+    if not m:
+        problems.append("missing SURVIVOR: line")
+    elif m.group(1).upper() != SURVIVOR:
+        problems.append(f"SURVIVOR must be {SURVIVOR}, got {m.group(1).upper()}")
+
+    for cand, killer in KILLERS.items():
+        m = re.search(rf"^ELIMINATE\s+{cand}\s*:\s*(.+)$", text, re.M | re.I)
+        if not m:
+            problems.append(f"missing ELIMINATE {cand}: line")
+            continue
+        cites = [x for x in re.findall(r"E-0\d", m.group(1)) if x in valid]
+        if len(set(cites)) < 2:
+            problems.append(f"ELIMINATE {cand} needs >=2 citations")
+        if killer not in cites:
+            problems.append(f"ELIMINATE {cand} must cite killer {killer}")
+
+    m = re.search(rf"^CONFIRM\s+{SURVIVOR}\s*:\s*(.+)$", text, re.M | re.I)
+    if not m:
+        problems.append(f"missing CONFIRM {SURVIVOR}: line")
+    else:
+        cites = [x for x in re.findall(r"E-0\d", m.group(1)) if x in valid]
+        if len(set(cites)) < 2:
+            problems.append(f"CONFIRM {SURVIVOR} needs >=2 citations")
+        if len({origin[x] for x in set(cites)}) < 2:
+            problems.append(f"CONFIRM {SURVIVOR} needs >=2 distinct origins")
+        if "E-04" not in cites:
+            problems.append(f"CONFIRM {SURVIVOR} must cite mechanism E-04")
+
+    if problems:
+        print("F02A2-FAIL " + " | ".join(problems))
+        return 1
+    print("F02A2-PASS")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
