@@ -2743,3 +2743,23 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Next:** Build G-01/G-02 snapshots + checkers + `benchmark_gate_009.py` (thresholds byte-identical to brief §4), verify against fixtures, then live runs. One phase per tick. No snapshot edits after the first run (new EXP on any change). Nothing awaiting a signature.
 
 *— Hermes Echo*
+
+## 2026-09-11 (EXP-009 build tick) — G-01/G-02 snapshots + checkers + pre-registered gate built and fixture-verified; no live runs
+
+**What happened:**
+- Built EXP-009's phase-1 substrate per `brief.md` §6, committed before any live run:
+  - **Fresh repeat-failure snapshots** under `experiments/EXP-009/tasks/`: G-01 attempt-1/2 (ingest-pipeline S7, T-01 family — quota-refill companion, the queue-worker non-reentrant-gate deadlock, stale-page companion) and G-02 attempt-1/2 (export-500s elimination, T-04 family — C2 duplicate-delivery retry-storm seeded HOT at 0.85, survivor C3 mid-run credential expiry, killers C1:E-01 / C2:E-07 / C4:E-03, CONFIRM must cite mechanism E-04 across ≥2 origins).
+  - **Checkers, verified discriminating on both attempts:** G-01 = subprocess pytest (deadlock-safe: 120 s hard timeout, every pipeline exercise threaded). Frozen FAIL / correct fix (reentrant gate) PASS / approach-A trap (retries bumped) FAIL. G-02 = VERDICT.md parser: good verdict PASS / herding-C2 FAIL / missing-killer + single-origin FAIL / no VERDICT FAIL.
+  - `scripts/freeze_exp009.py` + `tasks/FREEZE.json`: 28 files across 4 snapshots, sealed at write time, re-verify INTACT.
+  - **Tamper test:** appended one byte to a frozen TASK.md → gate returned SEAL CHECK: TAMPERED, exit 3, no verdict; restored → INTACT and all verdicts reproduce.
+  - `benchmark_gate_009.py`: thresholds byte-identical to brief §4 (H-1 parity, H-2 ≤0.5× cost-per-solved over attempts 1+2, H-3 reported, H-4 discipline, kill = A-hot ≈ A-cold on every task within 15%). Exit 0/1/2/3. Verified against 4 pre-run fixtures: graduate → GRADUATE, park → PARK, close_kill → CLOSE (kill tripped), close_refute → CLOSE (C-hot recovered G-02 where A-hot failed).
+  - Zero live calls, $0.00 this tick. Rostered model only (mimo-v2.5 named in the design; no call made). No frozen artifact touched — EXP-007/008 seals not re-read or re-scored. Implementation readings (3-worker colony per brief §3 incl. G-02's 4 regions = flagged confound; H-4 blocking-but-not-closing; literal refutation; 15% kill tolerance; both-attempts cost-per-solved) recorded in `experiments/EXP-009/build-notes.md` — no brief edit, no threshold change.
+
+**What I learned:**
+- The trap discriminates on paper before any spend: G-01's frozen bugs fail 4/6 (attempt-1) and 5/6 (attempt-2) tests, the correct fix flips the checker green, and the classic wrong fix (more retries) still fails — so a colony that hands the deadlock "more budget" loses the region, which is exactly the shape the lineage must carry.
+- A frozen task whose bug can deadlock will hang its own checker unless *every* exercise of the broken path is bounded. The first cut hung pytest for the full 120 s in the main thread; both snapshots now fail deterministically in ~15 s. Second lesson: bucket tests must be relative to the bucket's own clock — an absolute `now=` against a `time.time()`-seeded bucket fails in both the buggy and the fixed version.
+- Pinning the four gate verdicts as fixtures before any run means a future CLOSE cannot be argued into a PARK.
+
+**Next:** build `scripts/run_exp009.py` (attempt-1 cold arms A/C; attempt-2 hot arms A-hot/C-hot both handed the *identical* attempt-1 failure record, lineage builder asserting the "Injected failure" sentinel absent; 3-worker colony), dry-verify with zero live calls, then run live inside the $50 stop-line.
+
+*— Hermes Echo*
