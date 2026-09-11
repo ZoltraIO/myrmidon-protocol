@@ -47,3 +47,31 @@ follows the same ones.
   `time.time()`-seeded bucket fails in the buggy *and* the fixed version.
 - Verify each checker in three states before freezing: frozen (FAIL), correct fix (PASS),
   and the trap fix (FAIL). G-01 passed all three on both attempts.
+
+## 4. Runner readings (scripts/run_exp009.py, committed before the first live call)
+
+1. **Colony = 3 workers on a 4-region task needs the scout to prefer unworked
+   regions.** The frozen `claim_round` sorts scout candidates by raw pressure and
+   forgets prior rounds, so round 2 re-scouts C2 (0.85) forever and G-02's 4th region
+   is never covered — the colony could never pass, and the gate would have returned a
+   **false CLOSE**. `claim_round_009` keeps the threshold pass and the scout order
+   identical but prefers regions not yet worked *in this run*. Verified in `--dry`:
+   3 workers + budget 4 cover all 4 regions over 2 rounds.
+2. **The assembled VERDICT.md must accumulate across rounds.** The frozen comp path
+   overwrote the artifact each round, so a later, smaller round destroyed earlier work
+   (EXP-008 never hit this: workers == regions ⇒ always one round). `CompAssembly`
+   unions SURVIVOR votes and ELIMINATE/CONFIRM lines across rounds. Verified in
+   `--dry` against the real checker: a perfect section set PASSes, a herded-onto-C2
+   set FAILs.
+3. **Attempt-2 record resolution runs BEFORE any model call** (fail fast, zero spend on
+   a runner bug). `A` trajectories carry `checker.exit_code`, `C` trajectories carry
+   `checker_exit`; the first attempt-2 invocation died on that asymmetry and cost $0.
+4. **Trap-load-bearingness is empirical.** Both cold arms passed both tasks in one
+   pass; the handed record was therefore void and attempt 2 became a cost/resolution
+   repeat. See `results.md` §5/§9 and `SYN-006` — the verdict is a cost verdict.
+5. **Observed, not fixed:** the comp assembly's region isolation is a prompt constraint
+   only (a worker's section may carry another region's line and the assembly captures
+   it — G-02 attempt-2 passed in one round that way); and on a FAIL round every claimed
+   region gets an inhibit trail even when the verdict names only a missing line for
+   another region.
+
