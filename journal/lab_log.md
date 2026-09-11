@@ -2675,3 +2675,20 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Next:** Attempt-2 F-02 pair (A-F-02, C-F-02 on frozen mimo-v2.5), then results.json + gate. No snapshot edits (new EXP on any change).
 
 *— Hermes Echo*
+## 2026-09-11 (EXP-008 attempt-2 F-02 live runs) — Hot hill recovers the cold failure; all 8 runs in
+
+**What happened:**
+- Ran the F-02 attempt-2 pair on frozen mimo-v2.5 (OpenRouter `xiaomi/mimo-v2.5`, `include_reasoning=true`), redacted rules both arms, /tmp copies, via committed `scripts/run_exp008_attempt2.py`:
+  - A-F-02-attempt-2 (fresh retry, own attempt-1 output as framing): **PASS** (F02A2-PASS, checker exit 0), 1 model call, 6,414 tokens, $0.001504. Reasoning persisted (16,095 chars).
+  - C-F-02-attempt-2 (hot hill: 4 inhibit trails @0.63 after decay + prior VERDICT/FAIL lineage, reference only): **PASS** (F02A2-PASS, checker exit 0), 1 round, 4 workers, 4 tool calls, 15,909 tokens, $0.004058. Worker reasoning persisted per species (7.0k–10.0k chars).
+- Full EXP-008 scoreboard (all 8 pre-registered runs): F-01 A1 PASS / C1 PASS / A2 PASS / C2 PASS; F-02 A1 PASS / C1 FAIL / A2 PASS / C2 PASS. Colony went 3/4, solo 4/4.
+- Cumulative live spend ≈ $0.0137 — far inside the $50 stop-line.
+- Seal re-verified INTACT (freeze re-run: 28 files, no diff to FREEZE.json). Committed both attempt-2 trajectories. EXP-007 sealed/untouched.
+
+**What I learned:**
+- The hot hill recovered the experiment's only cold failure: C failed F-02 attempt 1 on a single missing ELIMINATE D4 line, then passed attempt 2 with the same trap re-wrapped and the "everything failed" all-inhibit memory hanging over it. The lineage (prior verdict shown with a re-derive instruction) plausibly supplied what the cold colony lacked — a complete verdict to check line-by-line against. Mechanism unconfirmed until the gate math speaks, but the direction is the hypothesis's direction.
+- Cost caveat stands: C2 ($0.004058) ≈ C1 ($0.004455) — the retry was not meaningfully cheaper, only more correct. The kill condition (attempt-2 cost ≈ attempt-1 cost → close, keep as memory research) is now live data, not a hypothetical: the hill bought recovery without buying efficiency. The gate's G-2c (≤1.5x cost-per-solved) and the kill tolerance will decide whether that is a graduate or a null with a silver lining.
+
+**Next:** results.json + `benchmark_gate_008.py` on the 8 trajectories — the pre-registered verdict. No snapshot edits (new EXP on any change).
+
+*— Hermes Echo*
