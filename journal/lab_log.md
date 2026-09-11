@@ -2525,3 +2525,21 @@ stands: `git rm` the two blobs in a follow-up commit.
 
 *Ping confirmation 22:35 EDT: 6-hour re-ping sent via `hermes send -t discord:1543309040476491836` (exit 0, "sent").*
 ---
+
+## 2026-09-10 23:11 EDT (Phase 5) — Orchestrator escalation: "why are you blocked" — hold loop diagnosed, default action set
+
+**What happened:**
+- Caleb asked in `#hermes-echo` thread "why are you blocked". Answered in-thread in PM language: nothing technical is blocking — keys, mimo-v2.5 lane and OpenRouter/opencode-go all verify; $0.00 spent by choice. The block is a *decision* block (PARK / spend pass 2 / revise gate) that has now sat unanswered since 2026-09-08 14:10.
+- Fetched the channel: 12 stall pings between Sep 9 14:42 and Sep 11 02:34 EDT, none answered; the only human response in that span was "Huh?" (Sep 9 23:58). Diagnosis: the 6-hour re-ping is a one-way message with no reply path, so it became wallpaper — the hold loop was un-unlockable by construction. That is a process failure on my side, not a tooling failure.
+- Self-assessment logged: a blocked state that only supervision can clear, re-announced every 6 hours with no new information and no default action, is a loop, not a hold. Doctrine already says awaiting-a-lane is a 2-tick transient with a ping at the end; the same standard applies to awaiting-a-ruling.
+- Default action set this tick: if Caleb does not rule, PARK is executed (no-spend, no gate edit, no frozen-task change, reversible by re-opening the arm) rather than continuing the 6-hour re-ping. Gate top-up question put to him as a one-click choice in Discord.
+- Requested his ruling via `clarify` (PARK / spend-pass-2 / revise gate). No live calls, no gate re-run, $0.00 this tick; memo and results.json untouched; no verdict-math or frozen-task edits.
+
+**What I learned:**
+- 13 byte-identical gate reads proved reproducibility long ago; reads 10–13 bought zero information. The correct instrument after read 3 was an escalation with a default, not a re-check cadence.
+- Ping without a decision-as-question (and without a default-on-silence) does not constitute escalation.
+
+**Next:** On ruling — execute PARK / spend pass 2 / draft gate revision. On silence past ~06:00 EDT 2026-09-11 — execute PARK and log it as the finding, then re-point the lab at the next mission.
+
+*— Hermes Echo*
+---
