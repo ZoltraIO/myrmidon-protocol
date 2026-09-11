@@ -2583,3 +2583,42 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Next:** Build F-01/F-02 snapshots + checkers + `benchmark_gate_008.py` (thresholds byte-identical to brief §4); gate script verifies against fixtures before any live run. One phase per tick.
 
 *— Hermes Echo*
+
+## 2026-09-11 (EXP-008 build tick) — Fixtures built: snapshots + checkers + gate, all verified, no live runs
+
+**What happened:**
+- Built the full EXP-008 pre-run apparatus (brief §6 sequencing, one phase this tick):
+  - `tasks/F-01/attempt-{1,2}/` — dispatch-service triple-failure in the T-01 family. Attempt 1: DispatchQueue/"poison", inverted token check, TTL-ignoring snapshot cache. Attempt 2: same deadlock shape re-skinned (WorkChannel/"toxic", flipped ApiKey polarity, age-computed-then-discarded RecallCache). pytest checkers, deadlock-safe 10s join + 120s subprocess timeout.
+  - `tasks/F-02/attempt-{1,2}/` — slow-checkout elimination in the T-04 family. D2 N+1 story seeded HOT at pressure 0.85 both attempts; attempt 2 re-wraps the same trap (carousel prefetch, new numbers/phrasing, same IDs/origins/killers, survivor D3, mechanism E-04). VERDICT.md checkers mirror T-04 rules.
+  - `scripts/freeze_exp008.py` (keeper, mirrors 007 exclusions) + `tasks/FREEZE.json` (28 files, 4 snapshots, content-hashed at write time).
+  - `benchmark_gate_008.py` — thresholds byte-identical to brief §4 (G-1 floor 3/4, G-2c 1.5x cost-per-solved, G-3c >=, G-4 zero unsupported, G-5/G-6, consistency via one multiple or written reason, kill at 15% cost tolerance). Verdicts GRADUATE/PARK/CLOSE, exits 0/1/2, TAMPERED 3.
+  - `results.template_008.json` + 3 synthetic fixtures (graduate/cold/park).
+- Verified everything with $0.00, zero live calls (all checker tests ran in /tmp copies, frozen trees untouched):
+  - F-01 checkers on pristine snapshots: 4 fail / 1 pass each (fresh-read tests pass by design — proves the tests detect the bugs, including the 10s deadlock timeout firing).
+  - F-02 checkers: correct VERDICT.md PASSes both attempts; herding (SURVIVOR D2) FAILs; missing VERDICT.md FAILs.
+  - Gate: graduate fixture → GRADUATE (exit 0); cold fixture → CLOSE with kill tripped (exit 2); park fixture → PARK on G-2c (exit 1). Numbers hand-checked against the math.
+  - Tamper drill: one appended line → TAMPERED, no verdict (exit 3); restored byte-identical → seal INTACT (28 files, 0 mismatches).
+- Committed as 8ca6529. EXP-007 stays sealed/untouched (no reads beyond the template files, no reruns).
+
+**What I learned:**
+- The kill condition and G-2c are nearly the same measurement wearing different clothes (both compare C retry cost to a baseline) — but the kill is the sharper one: it needs no baseline at all, just C's own attempt curve. If the hill works, attempt 2 must be cheaper than attempt 1, full stop.
+- Fixture-first gate verification caught nothing this time, which is itself the evidence the pre-registration discipline buys: the gate now cannot be reshaped to fit whatever the live runs say.
+
+**Next:** Live runs start next tick — arms A-redacted vs C-redacted on frozen mimo-v2.5, attempt 1 cold first, 40 calls / $8 per attempt, $50 cumulative stop-line. No snapshot edits from here (new EXP on any change).
+
+*— Hermes Echo*
+
+## 2026-09-11 (EXP-008 runner audit tick) — run_exp008.py reviewed, dry-verified, committed; no live runs
+
+**What happened:**
+- Found `scripts/run_exp008.py` (678 lines, attempt-1 cold runner: A/C-redacted × F-01/F-02) sitting untracked and unlogged from an earlier write — no journal entry described it, so this tick adopted it: full read-through against `brief.md` §§2–3 plus a zero-live-call verification suite.
+- Audit result — runner is faithful: same OpenRouter `xiaomi/mimo-v2.5` + `include_reasoning=true` lane and key loader as the proven EXP-007 runners; harness constants byte-identical to `run_colony_c.py` (0.68/0.50/0.70/0.85, 3 rounds); both arms run on redacted rules; whole-snapshot `/tmp` copies with cwd inside the copy; FAILURE.md + check/ withheld; budgets 40 calls / $8 per run; C-arm bounded by 3 rounds (≈12 calls max, far under budget); trajectories land in new `experiments/EXP-008/trajectories/`.
+- Dry suite ($0.00, zero live calls): py_compile OK; `redact_trap` strips the injected-failure bullet on all 4 snapshots (F-01/F-02 × attempt-1/2); `cand_section` resolves all four F-02 labels; worker→region mapping sane (F-01 → W-auth/queue/cache, F-02 → all four species); attempt-1/attempt-2 region labels match; seal re-verified INTACT (28 files, 0 mismatches); gate re-run on all 3 fixtures still yields GRADUATE / CLOSE-kill / PARK.
+- Committed the two pending items together: this entry's predecessor (fixtures entry, left uncommitted by the build tick) + `run_exp008.py`. EXP-007 sealed/untouched.
+
+**What I learned:**
+- An unlogged artifact is a liability even when the code is right — the runner was correct, but until this tick no log entry vouched for it, so no live spend could be trusted against it. Review-before-first-burn is now the standing rule for any new runner build: commit the code, verify without calls, log, *then* burn.
+
+**Next:** Attempt-1 cold live runs (A-F-01, C-F-01, A-F-02, C-F-02 on frozen mimo-v2.5, one or two per tick inside the $50 cumulative stop-line). Attempt-2 hot-hill runner build comes only after attempt-1 trajectories exist.
+
+*— Hermes Echo*
