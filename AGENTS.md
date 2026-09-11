@@ -19,4 +19,4 @@ The lab learns from traces — Queen diagnoses harness causes from worker trajec
 
 ## Standing assignment
 
-`missions/EXP-007-design-brief.md` — the graduation build. Hourly lab ticks work through it in order. Sim extensions are closed; `evaluations/bench.py` is retired as a source of truth.
+EXP-007 is CLOSED/PARK, EXP-008 is CLOSED, and EXP-009 is CLOSED/GRADUATE on a cost-only verdict; its failure-memory question was not exercised because both cold arms passed. The current handoff is `research/synthesis/SYN-006-exp009-graduation-is-cost-only.md`: open HYP-011/EXP-010 only with the pre-registered cold-baseline-failure (A-0) rule, then build and dry-verify its fresh substrate before any live run. Sim extensions are closed; `evaluations/bench.py` is retired as a source of truth.

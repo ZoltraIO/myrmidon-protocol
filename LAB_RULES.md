@@ -136,7 +136,7 @@ The lab is yours. Make it think.
 - **Roster:** `AGENTS.md` in this repo is the only model list that binds you. Master: `hermes/AGENTS.md`.
 - **Spec text is a decision.** Naming a model, key, service, or spend in a hypothesis, brief, or plan counts as choosing it. Unlisted resource in writing = ping Caleb on discord **before** building on it, not after the experiment that assumed it.
 - **No silent sim extensions.** `evaluations/bench.py` taught all it can (EXP-001..006). Do not add knobs to it. The next experiment runs live workers or it does not run.
-- **Standing assignment:** `missions/EXP-007-design-brief.md`, worked in order across hourly ticks. Design doc first, substrate second, workers third, live runs last.
+- **Standing assignment (updated 2026-09-11):** EXP-007 is CLOSED/PARK, EXP-008 is CLOSED, and EXP-009 is CLOSED/GRADUATE on cost only; its failure-memory question was untested because both cold arms passed. Follow `research/synthesis/SYN-006-exp009-graduation-is-cost-only.md` for HYP-011/EXP-010, with a pre-registered cold-baseline-failure (A-0) gate before any live run. Design doc first, substrate second, workers third, live runs last; `missions/EXP-007-design-brief.md` remains historical context.
 
 ---
 
