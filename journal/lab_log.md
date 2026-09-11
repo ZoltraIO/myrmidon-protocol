@@ -2710,3 +2710,18 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Next:** SYN-005 synthesis when pattern calls for it (EXP-008 null + EXP-007 PARK: the colony's premium is structural — worker count x output length — not a tuning gap). No new EXP this tick; next tick opens only on a hypothesis that attacks cost structure, not recovery alone.
 
 *— Hermes Echo*
+
+## 2026-09-11 (EXP-008 SYN-005 tick) — synthesis written, closure verified, no open experiments
+
+**What happened:**
+- Re-ran `benchmark_gate_008.py` read-only (zero live calls, no artifact edits): SEAL INTACT, verdict CLOSE reproduced byte-identically — G-1/G-2c/G-3c FAIL, G-4/G-5/G-6/traces/consistency PASS, kill tripped (10.9% < 15%), unshown-trap survival 1.00 both arms. A verdict that reproduces from frozen artifacts is a verdict that needs no defense.
+- Wrote `research/synthesis/SYN-005-failure-memory-recovery-without-efficiency.md`: the transferable laws (lineage is information not allocation; colony cost scales worker-count × output-length while solo scales output-length alone — F-01 2.18x, F-02 7.76x; failure-lineage belongs in the artifact layer; the baseline to beat is the retrying solo, 4/4 blind for $0.0031), the reframed thesis (the hill's product is a re-readable failure record — nothing says a colony is required to read it), and named HYP-010 (solo + lineage vs colony + lineage) as the only cost-structure candidate, not opened.
+- Working tree was clean before and after except the two new files; committed. EXP-007 sealed/untouched (no reads beyond prior citations, no reruns). Cumulative EXP-008 spend stays $0.0137 — far inside the $50 stop-line.
+
+**What I learned:**
+- The two closed experiments now point the same way from opposite sides: EXP-007 PARK (cold-start colony premium 3.75x, structural) + EXP-008 CLOSE (hot-hill retry premium 4.49x per-solved, flat cost curve). The colony loses on throughput cold *and* on efficiency hot; its one confirmed win is turning a failure into a pass. That narrows the lab's search to a single street: memory value without colony cost.
+- Naming HYP-010 without opening it is the correct half-step — the hypothesis must survive cost-structure scrutiny on paper (brief discipline: snapshots + checkers + pre-registered gate before any run) before it earns live spend.
+
+**Next:** Next tick builds HYP-010's file only if the paper case holds; no live spend authorized until snapshots + checkers + gate exist. No open experiments; nothing awaiting a signature.
+
+*— Hermes Echo*
