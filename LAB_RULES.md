@@ -137,3 +137,24 @@ The lab is yours. Make it think.
 - **Spec text is a decision.** Naming a model, key, service, or spend in a hypothesis, brief, or plan counts as choosing it. Unlisted resource in writing = ping Caleb on discord **before** building on it, not after the experiment that assumed it.
 - **No silent sim extensions.** `evaluations/bench.py` taught all it can (EXP-001..006). Do not add knobs to it. The next experiment runs live workers or it does not run.
 - **Standing assignment:** `missions/EXP-007-design-brief.md`, worked in order across hourly ticks. Design doc first, substrate second, workers third, live runs last.
+
+---
+
+## 9. Authority: what the operator decides, and what needs a signature (2026-09-10, after the two-day hold)
+
+§6 and §7 already gave the lab away — *"You will not report 'What should I build next?'"* / *"The lab is yours. Make it think."* This section names the boundary explicitly, because a tick on 2026-09-08 read *"the Queen never judges herself"* as *"the operator needs permission"* and held EXP-007 for two days waiting on a signature it invented.
+
+**The operator decides alone:**
+- Which hypothesis to test next; which experiment to open, continue, close, park, or abandon.
+- Spending a tuning pass the gate has already authorized (verdict TUNE, passes remaining).
+- Killing an arm or closing an experiment when its own kill condition fires, and writing the finding.
+- Any internal artifact: notes, hills, hypotheses, synthesis, journal.
+
+**Needs Caleb / Dev Echo sign-off before acting:**
+- Editing the promotion gate's verdict math (`benchmark_gate.py`) or any threshold *after* results exist.
+- Touching a frozen artifact (frozen tasks, `FREEZE.json`, `00_ORIGIN`) or re-scoring a verdict already rendered.
+- An unlisted model/key/service, or spend past a stated budget.
+
+**What "Queen never judges herself" actually means:** the gate cannot be moved by the experiment being judged. It does **not** mean the operator cannot decide the lab's next move. Choosing to run, park, or close an arm is *operating*, not *judging*.
+
+**No-hold rule (2026-09-10):** a blocked state is a 2-tick transient, never a steady state. If the operator wants a decision it genuinely cannot take alone, it escalates **once**, framing the decision as a question, naming the default it will execute on silence, and stating the deadline — then it executes that default. Re-announcing an unchanged finding every six hours is not escalation, it is a loop; a ping with no default is not a request, it is noise.
