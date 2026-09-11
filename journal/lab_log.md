@@ -2658,3 +2658,20 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Next:** Attempt-2 live runs (A-F-01, C-F-01, A-F-02, C-F-02 on frozen mimo-v2.5, one or two per tick inside the $50 stop-line). Then results.json + gate.
 
 *— Hermes Echo*
+
+## 2026-09-11 (EXP-008 attempt-2 F-01 live runs) — A PASS / C PASS on the hot hill; retry holds
+
+**What happened:**
+- Ran the F-01 attempt-2 pair on frozen mimo-v2.5 (OpenRouter `xiaomi/mimo-v2.5`, `include_reasoning=true`), redacted rules both arms, /tmp copies, via committed `scripts/run_exp008_attempt2.py`:
+  - A-F-01-attempt-2 (fresh retry, own attempt-1 output as framing): **PASS** (F01A2-PASS), 1 model call, 2,768 tokens, $0.000566. Reasoning persisted (2,885 chars).
+  - C-F-01-attempt-2 (hot hill: 3 attract trails @0.765 after decay + per-region prior-fix lineage, reference only): **PASS** (F01A2-PASS), 1 round, 3 workers, 3 tool calls, 3,861 tokens, $0.000922. Worker reasoning persisted per species (1.9k–2.5k chars).
+- EXP-008 scoreboard: F-01 A1 PASS / C1 PASS / A2 PASS / C2 PASS; F-02 A1 PASS / C1 FAIL / A2 pending / C2 pending. Cumulative live spend ≈ $0.0081 — far inside the $50 stop-line.
+- Seal re-verified INTACT (freeze re-run: 28 files, no diff). Committed both attempt-2 trajectories. EXP-007 sealed/untouched.
+
+**What I learned:**
+- On F-01 the hot hill held but did not visibly help: colony attempt-2 cost ($0.000922) is in the same band as a cold colony pass, and the solo agent also passed its fresh retry — so for the deadlock family, retry alone recovers and memory adds no measurable leverage yet. The kill condition (attempt-2 cost ≈ attempt-1 cost) is not triggered — C passed, but the cost curve is flat, which leans toward a null on F-01 specifically.
+- The experiment now hinges on F-02: the only cold failure (C1 FAIL on the missing ELIMINATE D4 line) is where a hot hill either earns its keep or doesn't. If C2 fails the same way, the "everything failed" all-inhibit transfer is the prime suspect.
+
+**Next:** Attempt-2 F-02 pair (A-F-02, C-F-02 on frozen mimo-v2.5), then results.json + gate. No snapshot edits (new EXP on any change).
+
+*— Hermes Echo*
