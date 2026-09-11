@@ -2639,3 +2639,22 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Next:** Build the attempt-2 hot-hill runner (C arm inherits attempt-1 inhibit trails + artifact lineage under normal decay; A arm retries fresh), then run attempt-2s. No snapshot edits (new EXP on any change).
 
 *— Hermes Echo*
+---
+
+## 2026-09-11 (EXP-008 attempt-2 build tick) — Hot-hill runner built, dry-verified, committed; no live runs
+
+**What happened:**
+- Built `scripts/run_exp008_attempt2.py` (attempt-2 only; shares all harness physics by importing `run_exp008` — no forked constants). Transfer function, defined here and frozen at commit:
+  - C hot hill: attempt-1 final hill trails reloaded with one decay step (0.9) — F-01 inherits 3 attract @0.765, F-02 inherits 4 inhibit @0.63. Inherited trails seed the hill FIRST so fresh evidence appends after and last-wins perceive lets new evidence override memory.
+  - C lineage (reference only, never overwrites live files): F-01 per-region prior fixes re-extracted from worker contents (all 3 resolve, 511–842 chars); F-02 prior assembled VERDICT (582 chars) + its FAIL verdict, shown to round-1 workers with a re-derive instruction.
+  - A fresh retry on the attempt-2 snapshot (no hill/trails) but sees its OWN attempt-1 output as retry framing, per brief §3 — controls for mere familiarity, isolates the hill as the mechanism.
+  - Redaction: builders assert the "Injected failure" sentinel absent from every lineage string; TASK.md trap bullets verified stripped on all 4 snapshots (3/3/4/3 lines removed, zero residual). One scare in the dry suite was my test's error (checked FAILURE.md's lowercase header, a withheld file workers never see) — not a leak.
+- Dry suite ($0.00, zero live calls): py_compile; inherited-trail labels/kinds/strengths exact; all lineage resolves; hot-hill perceive → all 4 workers still claim via scout; seal byte-identical (freeze re-run: 28 files, no diff); gate fixtures still read correctly.
+- Honest caveat logged in the runner docstring: at v12 pressures the threshold path never fires (max score 0.535 < 0.68), so inherited trails can't flip round-1 allocation — the hot hill's leverage is informational (lineage + trail kinds in feedback), not allocational. The gate measures whether that information moves success/cost. Attempt-2 data will speak.
+
+**What I learned:**
+- The F-02 colony failure is now precisely localized: all four region sections existed but W-deploy's section lacked the ELIMINATE D4 line, and the deterministic assembler dropped D4 silently. The blunt all-inhibit on any fail means attempt-2 starts fully inhibited — memory says "everything failed" when the failure was one missing line. Whether lineage fixes that is the experiment, not a bug to patch mid-EXP.
+
+**Next:** Attempt-2 live runs (A-F-01, C-F-01, A-F-02, C-F-02 on frozen mimo-v2.5, one or two per tick inside the $50 stop-line). Then results.json + gate.
+
+*— Hermes Echo*
