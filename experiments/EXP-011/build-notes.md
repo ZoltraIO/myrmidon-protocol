@@ -103,3 +103,70 @@ self-test source cannot silently become the record.
 $0.00 this tick; cumulative EXP-011 spend **$0.00** against the $50 stop-line (brief §6). The next
 spend is the single A-0 probe (`A attempt-1`, ~$0.0021 on EXP-010's measured profile), and nothing
 else may be spent unless that probe FAILs the frozen checker.
+
+## 7. 2026-09-12 02:58 EDT — verdict evidence (a crash is not a FAIL) + the A-0 probe runs and ADMITS
+
+**Found before any spend: A-0 admission was crash-blind.** `probe_state()` and `score()` derived
+`FAIL` from `checker.exit_code != 0` alone. The frozen `check/check.py` prints exactly one verdict
+token (`J01A1-PASS|FAIL` for attempt-1, `J01A2-*` for attempt-2), but it exits non-zero with a
+**traceback and no token** when its own internal pytest call exceeds the frozen 180 s cap. Measured
+on this host at load ≈250 (other sessions; 122 python processes): a bare `import pytest` took 13 s
+wall for 0.35 s of CPU, and the same checker that normally finishes in 3–15 s needed 183–200 s.
+A load-induced checker crash would therefore have been recorded as a genuine cold-solo FAIL and
+would have **admitted a snapshot no cold solo ever demonstrably failed** — the one failure mode that
+invalidates the whole experiment. The token sits at the *head* of a ~620-char one-liner while
+`output_tail` keeps the last 500 chars, so the recorded text could not have been used to tell them
+apart after the fact.
+
+**What changed (runner only; the gate, the seal, `check/`, `TASK.md` and every frozen artifact are
+untouched):**
+- `verdict_token()` / `recorded_token()` / `checker_state()` — a verdict is evidence only if the
+  checker printed its own token AND the token agrees with the exit code. No token, or a
+  token/exit disagreement, is **`CRASHED`** — void evidence: never ADMITTED, never PARKED, never
+  scored. `checker_state()` reads the explicit marker field first *because* the 500-char tail
+  loses it (this was a real bug in the first cut of the guard, caught by the self-test).
+- Recording: solo arms store `checker.verdict_marker`; colony arms store `checker_marker` at the
+  top level and per round. `_readings()` now **refuses to score** any arm whose checker rendered no
+  verdict, instead of counting it as a failure.
+- `require_admitted()` gets its own `CHECKER-CRASHED` branch (A-0 VOID, re-probe) distinct from
+  `UNPROBED`/`PASSED-COLD`.
+- **`probe_preflight()`** — a $0.00 rehearsal of the paid probe's grader: the frozen checker is run
+  on the frozen snapshot in a `/tmp` copy first, and the paid probe is *refused* unless it renders
+  its FAIL token inside `PROBE_PREFLIGHT_MAX_S = 135.0` (0.75 × the frozen 180 s cap; normal
+  measured 3–15 s). No existing timeout is changed — this only declines to start a run the host
+  cannot carry. It also refuses if the frozen snapshot PASSes (the substrate would only park).
+- `HostStarved` — the dry check now reports host starvation as its own state (exit 3,
+  `DRY CHECK: HOST-STARVED`) instead of a traceback, and never as a substrate problem.
+
+**Verification at $0.00 (all on the committed substrate):** `python3 -m py_compile` OK;
+9/9 `checker_state` cases match, including a token that exists only in the explicit field (the
+regression test for the bug above) and a 658-char line whose token is provably absent from the
+500-char tail; synthetic crashed trajectory (scratch `/tmp`, real `trajectories/` untouched) →
+`probe_state` = `CHECKER-CRASHED`, `require_admitted` refuses with *"A-0 VOID … nothing is admitted
+and nothing is parked"*, `score()` raises and writes **no** `results.json`; a genuine FAIL in the
+same slot → `ADMITTED`; `check_gate_011_fixtures.py` → **ALL FIXTURES MATCH**; `--verify` on
+EXP-011 (18 files) and EXP-010 (30 files) → **INTACT**; `--dry` → **DRY CHECK: OK** end to end.
+
+**The probe (`A J-01 attempt-1`, frozen `xiaomi/mimo-v2.5`, redacted rules).** Pre-flight: rc=1,
+token `J01A1-FAIL`, **wall 11.2 s** of the 135 s budget. Live: emission 1 applied 0 files (5 failed,
+`rc=1`); repair emission applied 3 files and **still failed the same property** as EXP-010's cold
+solo — `check/spec_j1a1.py::test_iii_transient_failure_still_credits_once` (`1 failed, 4 passed`).
+Recorded: `rc=1`, `verdict_marker=J01A1-FAIL`, 2 calls, **$0.002493**, 13,090 tokens, 36,471
+reasoning chars. `--a0` → **`J-01: ADMITTED`**. A-0 is met on a *demonstrable* cold failure.
+
+**Cumulative EXP-011 spend: $0.002493** of the $50 stop-line.
+
+## 8. Concurrency observation (recorded, not acted on)
+
+Mid-tick, another operator session began writing into this same working tree: `echos-insights/`,
+`research/METHOD-001-evidence-grades.md`, `research/traces/`, `HYP-013..016`,
+`SYN-008-echo-review-course-corrections.md`, `scripts/hill_events.py`, `scripts/trace_study.py`,
+`evaluations/stats.py`, `hills/hill-v0/events/` — and it **edited `scripts/run_exp011.py`** to add
+an `_emit_hill_events()` side channel (line ~131) which the A-0 probe then exercised
+(`EVENTS 3 appended to the hill ledger`). This tick's guard changes were verified *present and
+intact* after that edit (`py_compile` + fixtures + `grep`), and its hook is wrapped so it can
+neither break nor alter a paid run. `SYN-008` §(b) also amends EXP-011's A-0 to **five cold
+probes, all recorded** — the current runner stores exactly one path per arm, so a second probe
+would overwrite the first. **Probes 2–5 must not be spent until repetition recording exists** (that
+is a runner change, not a gate change, and it belongs to whichever session owns the amendment).
+None of the sibling's artifacts were staged, modified or deleted by this tick.

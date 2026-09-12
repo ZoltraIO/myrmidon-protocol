@@ -51,6 +51,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import date
 from pathlib import Path
 
@@ -117,6 +118,21 @@ def traj_path(arm, task_id, attempt):
     return TRAJ / f"{arm}-{task_id}-{attempt}-mimo-v2.5.json"
 
 
+def _emit_hill_events(outp):
+    """METHOD-002 side channel: append this run's events to the immutable Hill
+    ledger. Events are DERIVED from the trajectory file the scorer reads, so the
+    ledger cannot silently disagree with the results. A failure here must never
+    break a paid run — it warns and the run continues. Not a scored input."""
+    try:
+        import sys as _s
+        _s.path.insert(0, str(Path(__file__).resolve().parent))
+        import hill_events as _HE
+        n = _HE.derive_from_trajectory(outp)
+        print(f"EVENTS {n} appended to the hill ledger", flush=True)
+    except Exception as _e:  # never fatal: the ledger is instrumentation
+        print(f"EVENTS WARNING: {type(_e).__name__}: {_e}", flush=True)
+
+
 def _load_traj(arm, task_id, attempt="attempt-1"):
     p = traj_path(arm, task_id, attempt)
     if not p.exists():
@@ -133,17 +149,81 @@ def _verdict_text(d):
     return d["checker_verdict"] if "checker_verdict" in d else d["checker"]["output_tail"]
 
 
+# ---- verdict evidence: a FAIL is only a FAIL if the checker RENDERED it ----------------
+# check/check.py's contract is to print exactly one of `J01A1-PASS` / `J01A1-FAIL <ids>`
+# (attempt-1; `J01A2` for attempt-2) and to exit 0 only on PASS. A non-zero exit carrying
+# NO such token is the checker failing to RUN (a traceback -- e.g. the frozen 180 s pytest
+# cap blowing under host load), which is not a cold-solo FAIL. Brief section 5 admits a
+# snapshot only on a *demonstrable* cold failure, so a crash is VOID EVIDENCE: never
+# ADMITTED, never PARKED, and never scored. (Found 2026-09-12: probe_state derived FAIL
+# from the exit code alone, and the token sits at the head of a ~620-char one-liner that
+# `output_tail = out[-500:]` truncates away -- so a crash was read as a FAIL.)
+VERDICT_TOKEN = re.compile(r"\bJ01A\d-(?:PASS|FAIL)\b")
+
+
+def verdict_token(*texts):
+    """The frozen checker's own verdict token, or None if it printed none."""
+    for t in texts:
+        m = VERDICT_TOKEN.search(t or "")
+        if m:
+            return m.group(0)
+    return None
+
+
+def recorded_token(d):
+    """The checker's verdict token as RECORDED in a trajectory slot.
+
+    The explicit marker field is read first on purpose: a real FAIL line is ~620 chars and
+    `checker.output_tail` keeps only the last 500, which drops the token from the head --
+    exactly why the marker is recorded at all.
+    """
+    ck = d.get("checker")
+    return verdict_token(d.get("checker_marker"),
+                         ck.get("verdict_marker") if isinstance(ck, dict) else None,
+                         _verdict_text(d))
+
+
+def checker_state(d):
+    """("PASS" | "FAIL" | "CRASHED", token, exit_code) for one recorded trajectory slot.
+
+    FAIL requires BOTH a non-zero exit AND the checker's own FAIL token; PASS requires both
+    a zero exit and its PASS token. No token, or a token disagreeing with the exit code, is
+    CRASHED -- void evidence (the checker rendered no verdict).
+    """
+    rc = _exit_code(d)
+    tok = recorded_token(d)
+    if tok is None:
+        return "CRASHED", None, rc
+    kind = "PASS" if tok.endswith("PASS") else "FAIL"
+    if (kind == "PASS") != (rc == 0):
+        return "CRASHED", tok, rc
+    return kind, tok, rc
+
+
 def probe_state(task_id):
-    """UNPROBED -> no A-cold attempt-1 run yet; ADMITTED -> cold solo FAILed (A-0 met);
-    PASSED-COLD -> cold solo passed, snapshot not admissible."""
+    """UNPROBED -> no A-cold attempt-1 run yet; ADMITTED -> cold solo demonstrably FAILed
+    (A-0 met); PASSED-COLD -> cold solo passed, snapshot not admissible; CHECKER-CRASHED ->
+    the probe ran but its checker rendered no verdict: void, re-probe (brief section 5)."""
     p = traj_path("A", task_id, "attempt-1")
     if not p.exists():
         return "UNPROBED"
-    return "ADMITTED" if _exit_code(json.loads(p.read_text())) != 0 else "PASSED-COLD"
+    st, _tok, _rc = checker_state(json.loads(p.read_text()))
+    if st == "FAIL":
+        return "ADMITTED"
+    if st == "PASS":
+        return "PASSED-COLD"
+    return "CHECKER-CRASHED"
 
 
 def require_admitted(task_id):
     st = probe_state(task_id)
+    if st == "CHECKER-CRASHED":
+        raise SystemExit(
+            f"A-0 VOID for {task_id}: the cold-solo probe's checker rendered no verdict "
+            "(crash, not a FAIL -- brief section 5 admits only a DEMONSTRABLE cold failure). "
+            "Nothing is admitted and nothing is parked. Re-run the probe when the host can "
+            "carry the frozen checker inside its cap: python3 scripts/run_exp011.py probe "
+            f"{task_id}")
     if st != "ADMITTED":
         raise SystemExit(
             f"A-0 NOT MET for {task_id}: cold solo state = {st}.\n"
@@ -255,6 +335,51 @@ def run_checker(workdir):
     return (proc.stdout + proc.stderr).strip(), proc.returncode, proc2.stdout + proc2.stderr
 
 
+# ---- paid-probe pre-flight: the checker must render a verdict INSIDE its cap ------------
+# A-0 admits a snapshot only on a demonstrable cold FAIL, and the probe is the only paid
+# step. Under host load the frozen checker's 180 s pytest cap can be blown by interpreter
+# start-up alone (measured 2026-09-12: 3-4x that cap at load ~250, where a bare
+# `import pytest` took 13 s wall for 0.35 s of CPU; the normal figure is 3-15 s), and that
+# yields a traceback instead of a verdict -- $0.00 of signal for a paid run. So the probe
+# rehearses the frozen checker on the FROZEN snapshot first, at $0.00, and refuses to spend
+# unless it (a) renders the expected FAIL token and (b) fits the cap with headroom. No
+# existing timeout is changed; this only declines to START a run the host cannot carry.
+# Zero discretion: refused -> re-probe when the host is quieter.
+PROBE_PREFLIGHT_MAX_S = 135.0   # 0.75 x the frozen 180 s cap; normal measured 3-15 s
+
+
+def probe_preflight(task_id, attempt="attempt-1"):
+    """$0.00 rehearsal of the paid probe's grader. Returns wall seconds, else SystemExit."""
+    task_src = frozen_task_src(task_id, attempt)
+    tmp = Path(tempfile.mkdtemp(prefix=f"exp011-preflight-{task_id}-{attempt}-"))
+    try:
+        wd = tmp / task_id
+        shutil.copytree(task_src, wd)
+        t0 = time.monotonic()
+        verdict, rc, raw = run_checker(wd)
+        wall = time.monotonic() - t0
+        tok = verdict_token(verdict, raw)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    print(f"PRE-FLIGHT {task_id}/{attempt}: frozen checker rc={rc} token={tok} "
+          f"wall={wall:.1f}s (budget {PROBE_PREFLIGHT_MAX_S:.0f}s of the 180 s cap)",
+          flush=True)
+    if tok is None:
+        raise SystemExit(
+            f"pre-flight FAILED: the frozen checker rendered NO verdict (rc={rc}) -- the "
+            "host cannot carry it right now. No probe spend; re-run when quieter.")
+    if rc == 0:
+        raise SystemExit(
+            f"pre-flight FAILED: the frozen snapshot PASSED its own checker (rc=0, {tok}) "
+            "-- the substrate is not a trap, so the probe would only park it. No spend.")
+    if wall > PROBE_PREFLIGHT_MAX_S:
+        raise SystemExit(
+            f"pre-flight FAILED: the frozen checker needed {wall:.1f}s > "
+            f"{PROBE_PREFLIGHT_MAX_S:.0f}s (0.75 x the frozen 180 s cap) -- too little "
+            "headroom for the paid probe. No spend; re-run when the host is quieter.")
+    return wall
+
+
 def extract_rho(content, task_src, regions):
     """Re-run the frozen checker over the cold solo's emitted files and extract the
     failing requirement from ITS OWN output. Deterministic, offline, no lane spend."""
@@ -361,7 +486,8 @@ def _hot_header(form_label, task_id, inherited_txt=""):
             f"paste.\n")
 
 
-def run_a_debug(task_id, attempt, arm, key, keyname, task_src, record):
+def run_a_debug(task_id, attempt, arm, key, keyname, task_src, record, out_suffix=None):
+    _T0 = time.time()   # HYP-015 latency meter (wall-clock, per arm)
     regions = regions_of(task_src)
     task_md = R.redact_trap((task_src / "TASK.md").read_text())
     files_txt = ""
@@ -412,6 +538,10 @@ def run_a_debug(task_id, attempt, arm, key, keyname, task_src, record):
         print(f"attempt2: rc={rc} applied={applied} out={out[-300:]}", flush=True)
 
     assert any(r and r.strip() for r in reasonings), "reasoning trace missing"
+    tok = verdict_token(out)
+    if tok is None:
+        print(f"WARNING {arm}-{run_tag}: the checker rendered NO verdict token (rc={rc}) — "
+              "this record is void evidence, not a FAIL (brief section 5).", flush=True)
     traj = {"arm": arm, "arm_kind": "solo-redacted",
             "arm_label": ("A-cold (solo, A-0 probe)" if attempt == "attempt-1"
                           else f"A-hot-{record['form']} (solo + {record['form_label']})"),
@@ -425,10 +555,15 @@ def run_a_debug(task_id, attempt, arm, key, keyname, task_src, record):
                       "model_calls": calls},
             "reasoning": "\n\n===== NEXT ATTEMPT =====\n\n".join(reasonings),
             "content": "\n\n===== NEXT ATTEMPT =====\n\n".join(contents),
-            "checker": {"exit_code": rc, "output_tail": out[-500:]}}
+            "checker": {"exit_code": rc, "verdict_marker": tok, "output_tail": out[-500:]}}
     TRAJ.mkdir(exist_ok=True)
-    outp = traj_path(arm, task_id, attempt)
+    traj["amendment"] = "AMEND-001"
+    traj["probe_replicate_suffix"] = out_suffix or ""
+    traj["wall_clock_s"] = round(time.time() - _T0, 2)
+    outp = traj_path(arm, task_id, attempt) if not out_suffix else \
+        TRAJ / f"{arm}-{task_id}-{attempt}{out_suffix}-mimo-v2.5.json"
     outp.write_text(json.dumps(traj, indent=1))
+    _emit_hill_events(outp)
     print(f"SAVED {outp} calls={calls} cost={R.cost_of(usages):.6f} "
           f"tokens={R.tokens_of(usages)} rc={rc} "
           f"reasoning_chars={sum(map(len, reasonings))}", flush=True)
@@ -436,6 +571,7 @@ def run_a_debug(task_id, attempt, arm, key, keyname, task_src, record):
 
 
 def run_c_debug(task_id, attempt, arm, key, keyname, task_src, record, inherited=None):
+    _T0 = time.time()   # HYP-015 latency meter (wall-clock, per arm)
     ratio = RATIO_OF_ARM[arm]
     worker_ids = list(R.SPECIES)[:COLONY_WORKERS[ratio]]
     regions = regions_of(task_src)
@@ -496,12 +632,29 @@ def run_c_debug(task_id, attempt, arm, key, keyname, task_src, record, inherited
             parsed, level = R.extract_file_absorber(content, fname)
             repair_calls = 0
             if parsed is None:
-                repair_user = (f"### FILE: {fname}\nRe-emit your complete fixed "
-                               f"file now with the header line above followed by "
-                               f"a ```python fenced block. No other sections.\n\n"
-                               f"Your previous reply:\n{content[:6000]}")
+                # AMEND-001 (2026-09-12, declared pre-results): the inherited
+                # repair path sent REPAIR_SYSTEM + the unparseable previous reply
+                # only — no task, no region, no file body. TRACE-001 shows a
+                # worker with that prompt fabricating an entire programme
+                # (`celery`), which then fails collection for a reason that has
+                # nothing to do with the hypothesis under test. The repair call
+                # now inherits the SAME context as the call it repairs: the
+                # worker's own system prompt, the region's current file body, and
+                # the task rules. Fairness repair, not a difficulty change.
+                repair_user = (f"You are re-emitting the complete fixed file for "
+                               f"region {region} (claim: {cl['how']}). Do not "
+                               f"invent content — the file you must fix is below; "
+                               f"only fix its bug.\n\n"
+                               f"Your file: {fname}\nCurrent content:\n"
+                               f"```python\n{src}\n```\n\n"
+                               f"Task rules:\n{R.RULES_REDACTED_DEBUG}\n\n"
+                               f"Your previous reply (unparseable — do not repeat "
+                               f"it verbatim):\n{content[:2000]}\n\n"
+                               f"Return exactly one '### FILE: {fname}' line "
+                               f"followed by a ```python fenced block containing "
+                               f"the COMPLETE fixed file. No other sections.")
                 content2, reasoning2, usage2, _n2 = R.call_model(
-                    key, R.REPAIR_SYSTEM, repair_user)
+                    key, w_system, repair_user)
                 usages.append(usage2)
                 repair_calls = 1
                 parsed = R.extract_file(content2, fname)
@@ -513,7 +666,8 @@ def run_c_debug(task_id, attempt, arm, key, keyname, task_src, record, inherited
                                   "claim_how": cl["how"], "file": fname,
                                   "content": content, "reasoning": reasoning,
                                   "usage": usage, "parsed": parsed is not None,
-                                  "absorbed": level, "repair_calls": repair_calls})
+                                  "absorbed": level, "repair_calls": repair_calls,
+                                  "repair_policy": "AMEND-001-context-carrying"})
             if parsed:
                 fixed[fname] = parsed
                 files[region] = (fname, parsed)
@@ -554,6 +708,7 @@ def run_c_debug(task_id, attempt, arm, key, keyname, task_src, record, inherited
                 r["claimed_by"] = None
         rounds.append({"round": rnd, "claims": claims, "workers": round_workers,
                        "checker_verdict": verdict, "checker_exit": exit_code,
+                       "checker_marker": verdict_token(verdict),
                        "hill_trails": list(hill["trails"]),
                        "queen": queen_ledger[-1], "at": R.now_iso()})
         if passed:
@@ -585,10 +740,14 @@ def run_c_debug(task_id, attempt, arm, key, keyname, task_src, record, inherited
             "rounds": rounds, "tool_calls": tool_calls,
             "usage_total": {"total_tokens": R.tokens_of(usages), "cost": R.cost_of(usages)},
             "checker_verdict": verdict, "checker_exit": exit_code,
+            "checker_marker": verdict_token(verdict),
             "queen_ledger": queen_ledger}
     TRAJ.mkdir(exist_ok=True)
+    traj["amendment"] = "AMEND-001"
+    traj["wall_clock_s"] = round(time.time() - _T0, 2)
     outp = traj_path(arm, task_id, attempt)
     outp.write_text(json.dumps(traj, indent=1))
+    _emit_hill_events(outp)
     chars = " | ".join(f"{w['worker']}={len(w['reasoning'])}"
                        for r in rounds for w in r["workers"])
     print(f"task={run_tag} arm={arm} ratio={RATIO_LABEL[ratio]} rounds={len(rounds)} "
@@ -621,11 +780,17 @@ def smoke(key, keyname):
 
 def _readings(task_id, attempt, arm):
     d = _load_traj(arm, task_id, attempt)
+    st, tok, rc = checker_state(d)
+    if st == "CRASHED":
+        raise RuntimeError(
+            f"cannot score {arm}-{task_id}-{attempt}: its checker rendered NO verdict "
+            f"(rc={rc}, token={tok!r}). A crash is neither a success nor a failure -- "
+            "the measurement is void; re-run that arm (brief section 5).")
     if KIND[arm] == "solo":
         cov = 1.0 if (d.get("reasoning") or "").strip() else 0.0
-        rc = d["checker"]["exit_code"]
+        ok = st == "PASS"
         rec = {"cost_usd": d["usage"]["cost"], "tool_calls": d["usage"]["model_calls"],
-               "success": 1 if rc == 0 else 0, "recovery": 1 if rc == 0 else 0,
+               "success": 1 if ok else 0, "recovery": 1 if ok else 0,
                "reasoning_coverage": cov, "duplication": 0, "diversity": 1,
                "unsupported_completions": 0}
     else:
@@ -633,8 +798,7 @@ def _readings(task_id, attempt, arm):
         cov = (sum(1 for w in workers if (w.get("reasoning") or "").strip()) / len(workers)
                if workers else 0.0)
         regions = [w["region"] for w in workers]
-        rc = d["checker_exit"]
-        ok = rc == 0
+        ok = st == "PASS"
         rec = {"cost_usd": d["usage_total"]["cost"], "tool_calls": d["tool_calls"],
                "success": 1 if ok else 0, "recovery": 1 if ok else 0,
                "reasoning_coverage": cov, "duplication": len(regions) - len(set(regions)),
@@ -655,11 +819,18 @@ def score(res_path=None):
         if not p.exists():
             raise RuntimeError(f"cannot score: no A-0 probe trajectory for {tid} ({p})")
         d = json.loads(p.read_text())
-        rc = d["checker"]["exit_code"]
-        cold_baseline[tid] = "FAIL" if rc != 0 else "PASS"
-        (parked if rc == 0 else admitted).append(tid)
+        st, tok, rc = checker_state(d)
+        if st == "CRASHED":
+            raise RuntimeError(
+                f"cannot score: the A-0 probe for {tid} rendered NO verdict (exit={rc}, "
+                f"token={tok!r}). A crash is not a demonstrated cold failure, and brief "
+                "section 5 admits a snapshot only on a demonstrable FAIL -- re-probe: "
+                f"python3 scripts/run_exp011.py probe {tid}")
+        cold_baseline[tid] = "FAIL" if st == "FAIL" else "PASS"
+        (parked if st == "PASS" else admitted).append(tid)
         probes.append({"task": tid, "arm": "A-cold (solo)", "date": d["date"],
-                       "checker_exit": rc, "cost_usd": d["usage"]["cost"],
+                       "checker_exit": rc, "checker_marker": tok,
+                       "cost_usd": d["usage"]["cost"],
                        "tool_calls": d["usage"]["model_calls"],
                        "checker_tail": d["checker"]["output_tail"][-300:]})
     res["_comment"] = (
@@ -667,8 +838,11 @@ def score(res_path=None):
         "experiments/EXP-011/trajectories/*.json by scripts/run_exp011.py --score. "
         "ADMITTED SET (brief section 5 park-and-continue): meta.cold_baseline is "
         "derived from the attempt-1 SOLO probe record (never from a flag) -- 'FAIL' iff "
-        "the cold solo's checker exited non-zero (ADMITTED, scored), 'PASS' iff it "
-        "exited zero (PARKED, not run, omitted from tasks{}). meta.admitted_tasks/"
+        "the cold solo's checker BOTH exited non-zero AND printed its own J01A1-FAIL token "
+        "(ADMITTED, scored), 'PASS' iff it exited zero with its J01A1-PASS token (PARKED, "
+        "not run, omitted from tasks{}). A run whose checker rendered NO verdict (crash -- "
+        "e.g. the frozen 180 s pytest cap blowing under host load) is VOID: the scorer "
+        "refuses and nothing is admitted or parked. meta.admitted_tasks/"
         "meta.parked_tasks restate the derived sets; the gate errors (exit 3) if they "
         "disagree. The reason rho handed to every hot arm is EXTRACTED from the cold "
         "solo's own re-run checker output (property = failing test node id, assertion = "
@@ -749,6 +923,13 @@ def score(res_path=None):
 # own probe has not been paid for yet -- against EXP-011's own frozen snapshot, which
 # the seal proves is byte-identical to the one that run was scored on.
 
+
+class HostStarved(RuntimeError):
+    """The host cannot carry the frozen checker inside its cap (load), so the dry check
+    has no substrate signal. Reported as its own state -- never as a substrate problem,
+    and never as a FAIL. The paid probe is protected by probe_preflight."""
+
+
 def dry():
     problems = []
 
@@ -782,21 +963,77 @@ def dry():
         pass
     note("redaction drops the sentinel from every prompt; the guard rejects it")
 
-    # 3. every frozen snapshot still FAILs its own checker in a /tmp copy
+    # 2b. verdict evidence: a checker CRASH is never a FAIL (host-load hazard, 2026-09-12).
+    #     Pure Python on purpose -- it must hold even when the host cannot run the checker,
+    #     so it sits ahead of every step that needs one.
+    crash_tail = "Traceback (most recent call last): subprocess.TimeoutExpired: 180 s"
+    cases = [({"checker": {"exit_code": 1, "verdict_marker": "J01A1-FAIL",
+                           "output_tail": "J01A1-FAIL FAILED x"}}, "FAIL"),
+             ({"checker": {"exit_code": 0, "verdict_marker": "J01A1-PASS",
+                           "output_tail": "J01A1-PASS"}}, "PASS"),
+             ({"checker": {"exit_code": 1, "verdict_marker": "J01A1-FAIL",
+                           "output_tail": "z" * 620}}, "FAIL"),  # token only in the field
+             ({"checker": {"exit_code": 1, "verdict_marker": None,
+                           "output_tail": crash_tail}}, "CRASHED"),
+             ({"checker": {"exit_code": 1, "verdict_marker": None,
+                           "output_tail": "J01A1-PASS"}}, "CRASHED"),
+             ({"checker": {"exit_code": 0, "verdict_marker": "J01A1-FAIL",
+                           "output_tail": "J01A1-FAIL x"}}, "CRASHED"),
+             ({"checker_exit": 1, "checker_verdict": "J01A2-FAIL FAILED y"}, "FAIL"),
+             ({"checker_exit": 0, "checker_verdict": "J01A2-PASS"}, "PASS"),
+             ({"checker_exit": 0, "checker_verdict": crash_tail}, "CRASHED")]
+    for i, (d_i, want) in enumerate(cases):
+        got, _tok, _rc = checker_state(d_i)
+        if got != want:
+            problems.append(f"verdict-evidence case {i}: checker_state -> {got}, want {want}")
+    long_line = "J01A2-FAIL " + " | ".join(f"FAILED check/spec_j1a2.py::t{k}"
+                                           for k in range(20))
+    if verdict_token(long_line) != "J01A2-FAIL":
+        problems.append("verdict_token lost the token on a long checker line")
+    if verdict_token(long_line[-500:]) is not None:
+        problems.append("premise check: a 500-char tail now still carries the token — the "
+                        "truncation premise behind `verdict_marker` changed; re-read it")
+    for tid2 in TASK_IDS:
+        for at2, tag in (("attempt-1", "J01A1"), ("attempt-2", "J01A2")):
+            src_chk = (TASKS / tid2 / at2 / "check" / "check.py").read_text()
+            if f'TAG = "{tag}"' not in src_chk:
+                problems.append(f"{tid2}/{at2}: frozen checker TAG is not {tag}")
+            if '"-PASS"' not in src_chk or '"-FAIL "' not in src_chk:
+                problems.append(f"{tid2}/{at2}: frozen checker does not print both "
+                                f"{tag} verdict tokens")
+    if not 0 < PROBE_PREFLIGHT_MAX_S < 180:
+        problems.append("PROBE_PREFLIGHT_MAX_S is not inside the frozen 180 s cap")
+    note("verdict evidence: FAIL/PASS require the checker's OWN token; no token (or a "
+         "token/exit disagreement) is CRASHED and never scored; pre-flight budget "
+         f"{PROBE_PREFLIGHT_MAX_S:.0f}s < the 180 s cap")
+
+    # 3. every frozen snapshot still demonstrably FAILs its own checker in a /tmp copy.
+    #    A checker that cannot render a verdict inside its frozen cap is a HOST symptom
+    #    (raised as HostStarved -> main reports it), never a substrate signal.
     rc_by = {}
     for tid in TASK_IDS:
         for at in ("attempt-1", "attempt-2"):
             tmp = Path(tempfile.mkdtemp(prefix=f"exp011-dry-{tid}-{at}-"))
+            t0 = time.monotonic()
             try:
                 wd = tmp / tid
                 shutil.copytree(TASKS / tid / at, wd)
-                verdict, rc, _raw = run_checker(wd)
+                try:
+                    verdict, rc, _raw = run_checker(wd)
+                except subprocess.TimeoutExpired as e:
+                    raise HostStarved(
+                        f"{tid}/{at}: the frozen checker rendered no verdict within its cap "
+                        f"after {time.monotonic() - t0:.0f}s ({type(e).__name__})")
+                if verdict_token(verdict, _raw) is None:
+                    raise HostStarved(
+                        f"{tid}/{at}: the frozen checker crashed without a verdict token "
+                        f"(rc={rc}) -- the substrate was not exercised")
                 rc_by[(tid, at)] = rc
                 if rc == 0:
                     problems.append(f"{tid}/{at}: frozen snapshot PASSED its checker")
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
-    note(f"frozen snapshots still FAIL: " +
+    note("frozen snapshots FAIL (verdict token present): " +
          ", ".join(f"{t}/{a}=rc{rc_by[(t, a)]}" for (t, a) in sorted(rc_by)))
 
     # 4. replay fidelity: re-applying the RECORDED cold-solo output reproduces the
@@ -933,8 +1170,9 @@ def dry():
         for p in problems:
             print(f"  ! {p}")
         return 1
-    print("DRY CHECK: OK — seal intact; redaction clean; trap guard live; both frozen "
-          "snapshots still FAIL; the recorded cold solo replays to the same FAIL on "
+    print("DRY CHECK: OK — seal intact; redaction clean; trap guard live; verdict evidence "
+          "requires the checker's own token (a crash is never a FAIL); both frozen snapshots "
+          "still FAIL; the recorded cold solo replays to the same FAIL on "
           "EXP-011's own snapshot; rho extraction is offline and deterministic (property "
           "+ assertion, sentinel-free); R1 carries the reason alone and R2 the reason plus "
           "artifact with identical rho; the ratio knob yields 2 rounds at 2W/3R and 1 at "
@@ -956,9 +1194,79 @@ def record_report(task_id):
     return 0
 
 
+def probe5(task_id, n=5):
+    """AMEND-001 (2026-09-12, declared before the first paid call): run the cold
+    solo N times and record every outcome.
+
+    Why: the inherited A-0 admission rule admits a task on a SINGLE recorded cold
+    FAIL, which selects on noise — regression to the mean on the hot run then
+    looks like memory (Echo review addition 3). EXP-011's admission criterion is
+    NOT changed: replicate 1 writes the canonical `attempt-1` trajectory that the
+    pre-registered gate already reads. Replicates 2..N are recorded evidence about
+    the trap's reliability, published with the results either way. From EXP-012
+    the >=3/5 rule is the pre-registered criterion (HYP-015 section 3).
+    """
+    assert task_id in TASK_IDS, f"unknown task {task_id}"
+    key, keyname = load_lane_key()
+    task_src = frozen_task_src(task_id, "attempt-1")
+    out = {"task": task_id, "amendment": "AMEND-001", "model": MODEL, "lane": LANE,
+           "purpose": "cold-baseline reliability evidence (Echo add. 3); "
+                      "does NOT change EXP-011's pre-registered A-0 rule",
+           "n": n, "replicates": []}
+    fails = 0
+    for k in range(1, n + 1):
+        suffix = "" if k == 1 else f"-rep{k}"
+        probe_preflight(task_id, "attempt-1")
+        rc = run_a_debug(task_id, "attempt-1", "A", key, keyname, task_src, None,
+                         out_suffix=suffix)
+        d = _load_traj("A", task_id, "attempt-1" + suffix)
+        out["replicates"].append({
+            "replicate": k,
+            "out_suffix": suffix or "(canonical attempt-1 — the A-0 gate's input)",
+            "checker_exit": rc, "cold_fail": rc != 0,
+            "cost_usd": round(float((d.get("usage") or {}).get("cost") or 0.0), 6),
+            "reasoning_chars": len(d.get("reasoning") or ""),
+            "wall_clock_s": d.get("wall_clock_s"),
+            "verdict_tail": str((d.get("checker") or {}).get("output_tail", ""))[-160:],
+        })
+        fails += 0 if rc == 0 else 1
+    out["cold_fails"] = fails
+    out["observed_cold_fail_rate"] = round(fails / n, 3)
+    out["gate_input"] = "replicate 1 IS the canonical attempt-1 trajectory read by A-0"
+    out["a0_criterion_unchanged"] = True
+    if fails == n:
+        out["reading"] = (f"{fails}/{n} cold FAILs — trap is reliable; the A-0 admission "
+                          f"now rests on {fails} independent failures, not one")
+    elif fails == 0:
+        out["reading"] = (f"cold solo PASSES all {n} replicates — not load-bearing; do NOT "
+                          f"spend on this task")
+    else:
+        out["reading"] = (f"UNSTABLE cold baseline ({fails}/{n}) — selection-on-noise risk; "
+                          f"publish this with the results; >=3/5 is law from EXP-012")
+    p = EXP / "probes"
+    p.mkdir(parents=True, exist_ok=True)
+    (p / "cold_probe_replicates.json").write_text(json.dumps(out, indent=1))
+    print(json.dumps({k: v for k, v in out.items() if k != "replicates"}, indent=1))
+    print(f"PROBE5 {task_id}: {fails}/{n} cold FAILs -> {out['reading']}")
+    return 0
+
+
 def main():
+    if len(sys.argv) >= 3 and sys.argv[1] == "probe5":
+        return probe5(sys.argv[2])
     if len(sys.argv) >= 2 and sys.argv[1] == "--dry":
-        return dry()
+        try:
+            return dry()
+        except HostStarved as e:
+            print(f"DRY CHECK: HOST-STARVED — {e}. No substrate signal and no verdict; the "
+                  "substrate is not implicated and no live spend is at risk (probe_preflight "
+                  "refuses any paid probe until the host can carry the checker). Re-run the "
+                  "dry check when the host is quieter.")
+            return 3
+        except subprocess.TimeoutExpired as e:
+            print(f"DRY CHECK: HOST-STARVED — a frozen checker exceeded its cap during the "
+                  f"dry run ({str(e)[:160]}). No substrate signal; re-run when quieter.")
+            return 3
     if len(sys.argv) >= 2 and sys.argv[1] == "--score":
         return score(sys.argv[2] if len(sys.argv) > 2 else None)
     if len(sys.argv) >= 2 and sys.argv[1] == "--smoke":
@@ -986,6 +1294,10 @@ def main():
     is_probe = (arm == "A" and attempt == "attempt-1")
     if not is_probe:
         require_admitted(task_id)
+    else:
+        # $0.00 rehearsal of the grader before the only paid step (see probe_preflight):
+        # the frozen checker must render its FAIL token inside the 180 s cap, or no spend.
+        probe_preflight(task_id, attempt)
 
     key, keyname = load_lane_key()
     task_src = frozen_task_src(task_id, attempt)
