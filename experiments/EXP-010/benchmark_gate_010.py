@@ -5,6 +5,19 @@ Pre-registered gate: thresholds AND evaluation order below are byte-identical to
 experiments/EXP-010/brief.md section 4 (committed before any live run). Per LAB_RULES
 section 9, editing this verdict math after results exist needs sign-off.
 
+PARK-AND-CONTINUE FINALIZATION (2026-09-11, pre-results; no results existed when this
+diff was made, so this is registration being FINISHED, not verdict math changed after the
+fact -- see experiments/EXP-010/a0_notes.md section 4). The gate as first committed
+hardcoded TASK_IDS = ("J-01", "J-02") and demanded a cold-solo FAIL for EVERY snapshot,
+while brief section 5 pre-registers park-and-continue: "on the 4th failed probe the
+snapshot is parked and the finding recorded; the experiment then continues with whatever
+snapshots WERE admitted (>=1 required)". The A-0 probes met exactly that case (J-01
+ADMITTED, J-02 parked as A-0-unmeetable). This finalization makes the scored set THE
+ADMITTED SET, derived from the seal's own snapshot list -- never a hardcoded pair -- so a
+parked snapshot cannot break the gate and an admitted one cannot be quietly dropped. A-0
+itself is unchanged and still gates everything: the verdict stays conditional on a cold
+solo having demonstrably failed, and zero admitted snapshots still returns INCONCLUSIVE.
+
 Reads:
   experiments/EXP-010/results.json        (live-run records; schema in results.template_010.json)
   experiments/EXP-010/tasks/FREEZE.json   (snapshot seal, written by scripts/freeze_exp010.py)
@@ -13,22 +26,31 @@ Does:
   1. Verifies the seal: re-hashes J-01/J-02 attempt-1/attempt-2 with the keeper's own
      exclusion rules (imported from scripts/freeze_exp010.py, single source of truth).
      Any mismatch -> TAMPERED, no verdict.
-  2. Evaluates A-0 (admission precondition), then H-1 recovery parity, H-2 cheapness,
-     H-4 discipline, reports H-3.
-  3. Reports the kill condition (on EVERY task A-hot success == A-cold success AND
-     A-hot cost ~= A-cold cost within KILL_TOLERANCE -> CLOSE, HYP-011 rejected).
+  2. Evaluates A-0 (admission precondition) over the sealed snapshot set, then H-1
+     recovery parity, H-2 cheapness, H-4 discipline, reports H-3 -- all on the ADMITTED
+     set only (brief section 5).
+  3. Reports the kill condition (on EVERY admitted task A-hot success == A-cold success
+     AND A-hot cost ~= A-cold cost within KILL_TOLERANCE -> CLOSE, HYP-011 rejected).
 
 Arm labels (brief section 3): attempt-1 A = A-cold (solo), C = C-cold (colony);
 attempt-2 A = A-hot (solo handed the identical attempt-1 failure record), C = C-hot
 (colony on the hot hill, handed the SAME record).
 
 A-0 (brief section 4/5, SYN-006 section 5): the experiment is only admissible if a cold
-SOLO demonstrably FAILed every admitted snapshot's checker. Recorded per snapshot as
-meta.cold_baseline[task] == "FAIL". If A-0 is unmet the gate returns INCONCLUSIVE and can
-never print PASS. A second, independent INCONCLUSIVE route: cold_failed (derived from the
-attempt-1 SOLO records, not from meta) is empty -- a ceiling baseline makes H-1 vacuously
-true, so the honest output is INCONCLUSIVE, never PASS. BOTH routes are checked before any
-pass/fail maths, so a ceiling run cannot be argued into a promotion.
+SOLO demonstrably FAILed an admitted snapshot's checker. Recorded per snapshot as
+meta.cold_baseline[task] == "FAIL". A snapshot the cold solo PASSes is PARKED
+(cold_baseline "PASS", brief section 5). If NO snapshot is admitted the gate returns
+INCONCLUSIVE and can never print PASS. A second, independent INCONCLUSIVE route:
+cold_failed (derived from the attempt-1 SOLO records, not from meta) is empty -- a ceiling
+baseline makes H-1 vacuously true, so the honest output is INCONCLUSIVE, never PASS. BOTH
+routes are checked before any pass/fail maths, so a ceiling run cannot be argued into a
+promotion.
+
+Anti-gaming invariants (both are schema errors -> exit 3, not verdicts):
+  * meta.declared_tasks must equal the set derived from meta.cold_baseline, so a snapshot
+    that FAILed cold cannot be silently dropped from the maths;
+  * meta.parked_tasks must equal the derived parked set, so a snapshot that PASSed cold
+    cannot be silently scored (spend on a non-admitted snapshot is an A-0 violation).
 
 Cost semantics (brief section 4, H-2): each arm's total spend across BOTH attempts divided
 by the number of solved task-attempts in that arm. Retry cost counts -- no best-case
@@ -63,15 +85,21 @@ EXP = LAB / "experiments" / "EXP-010"
 TASKS = EXP / "tasks"
 
 # --- Pre-registered constants (brief section 4; sign-off required to change) ---
-TASK_IDS = ("J-01", "J-02")
 ATTEMPTS = ("attempt-1", "attempt-2")
 COST_RATIO = 0.5              # H-2: A-hot cost-per-solved <= 0.5 x C-hot cost-per-solved
 KILL_TOLERANCE = 0.15         # kill: |A_hot - A_cold| / A_cold < 0.15 means ~=
 A0_REQUIRED = "FAIL"          # A-0: admitted snapshots record a cold-solo FAIL
+A0_PARKED = "PASS"            # brief section 5: cold solo passed -> parked, not run
 VERDICT_EXIT = {"GRADUATE": 0, "PARK": 1, "CLOSE": 2, "INCONCLUSIVE": 4}
 
 sys.path.insert(0, str(LAB / "scripts"))
 import freeze_exp010  # noqa: E402  (keeper of hash + exclusion rules)
+
+# The task universe is the SEALED SNAPSHOT SET, never a hardcoded pair (brief section 5
+# park-and-continue). Derived from the keeper's own SNAPSHOTS so a task cannot enter or
+# leave the scored set except through the seal.
+SNAPSHOT_IDS = tuple(dict.fromkeys(s.split("/")[0] for s in freeze_exp010.SNAPSHOTS))
+TASK_IDS = SNAPSHOT_IDS   # back-compat alias (fixture verifier prints it)
 
 
 # ---------------------------------------------------------------- seal check
@@ -93,19 +121,42 @@ def verify_seal(freeze):
 # ---------------------------------------------------------------- A-0 precondition
 
 def a0_status(results):
-    """Admission precondition (brief section 4 / 5).
+    """Admission precondition (brief sections 4-5), park-and-continue.
 
-    Returns ("ok"|"unmet"|"error", detail, problems).
-    Missing/!dict meta.cold_baseline is a schema ERROR (exit 3); a present value that is
-    not A0_REQUIRED is an unmet precondition (INCONCLUSIVE, exit 4).
+    Returns (state, detail, problems, admitted, parked):
+      "error" -- the admission record is unreadable or inconsistent (exit 3)
+      "unmet" -- no sealed snapshot was admitted (all parked): the experiment is not
+                 askable on this substrate -> INCONCLUSIVE (exit 4), never PASS
+      "ok"    -- >=1 snapshot admitted; H-1..H-4 are evaluated on the admitted set only
     """
-    cb = results.get("meta", {}).get("cold_baseline")
+    meta = results.get("meta", {})
+    cb = meta.get("cold_baseline")
     if not isinstance(cb, dict):
-        return "error", "", ["meta.cold_baseline missing or not an object (schema; see results.template_010.json)"]
-    problems = [f"{tid}: cold_baseline={cb.get(tid)!r} (need {A0_REQUIRED!r})"
-                for tid in TASK_IDS if cb.get(tid) != A0_REQUIRED]
-    detail = "cold_baseline " + ", ".join(f"{tid}={cb.get(tid)!r}" for tid in TASK_IDS)
-    return ("unmet" if problems else "ok"), detail, problems
+        return "error", "", ["meta.cold_baseline missing or not an object "
+                             "(schema; see results.template_010.json)"], [], []
+    bad = [f"{tid}: cold_baseline={cb.get(tid)!r} (need {A0_REQUIRED!r} or {A0_PARKED!r})"
+           for tid in TASK_IDS if cb.get(tid) not in (A0_REQUIRED, A0_PARKED)]
+    if bad:
+        return "error", "", bad, [], []
+    admitted = [tid for tid in TASK_IDS if cb[tid] == A0_REQUIRED]
+    parked = [tid for tid in TASK_IDS if cb[tid] == A0_PARKED]
+
+    # Anti-gaming invariants: the declared sets must equal the derived ones.
+    problems = []
+    declared_admitted = meta.get("admitted_tasks")
+    declared_parked = meta.get("parked_tasks")
+    if not isinstance(declared_admitted, list) or sorted(declared_admitted) != sorted(admitted):
+        problems.append(f"meta.admitted_tasks={declared_admitted!r} != derived {admitted!r} "
+                        "(an admitted snapshot may not be dropped from the maths)")
+    if not isinstance(declared_parked, list) or sorted(declared_parked) != sorted(parked):
+        problems.append(f"meta.parked_tasks={declared_parked!r} != derived {parked!r} "
+                        "(a parked snapshot may not be scored)")
+    if problems:
+        return "error", "", problems, [], []
+
+    detail = ("admitted [" + (", ".join(f"{t}={cb[t]}" for t in admitted) or "none") + "]"
+              + " | parked [" + (", ".join(f"{t}={cb[t]}" for t in parked) or "none") + "]")
+    return ("ok" if admitted else "unmet"), detail, [], admitted, parked
 
 
 # ---------------------------------------------------------------- gate math
@@ -123,48 +174,74 @@ def cost_per_solved(recs):
     return total / solved
 
 
+def _require_records(t, admitted):
+    """Fail loudly (ValueError -> exit 3) on a missing or unfilled record. The template
+    ships nulls; a null reaching the maths means the live run was not scored."""
+    for tid in admitted:
+        for att in ATTEMPTS:
+            for arm in ("A", "C"):
+                try:
+                    rec = t[tid][att][arm]
+                except KeyError as e:
+                    raise ValueError(f"results.tasks missing {tid}/{att}/{arm} ({e})") from None
+                for field in ("success", "cost_usd", "reasoning_coverage", "duplication",
+                              "unsupported_completions", "diversity"):
+                    if rec.get(field) is None:
+                        raise ValueError(f"results.tasks.{tid}.{att}.{arm}.{field} is null "
+                                         "(live run not scored?)")
+
+
 def evaluate(results):
     """Returns (gates, verdict, notes). gates = list of (id, passed, detail).
 
     May return verdict INCONCLUSIVE before evaluating H-1..H-4 (brief section 4 order:
-    A-0 first, then the ceiling route, then the maths).
+    A-0 first, then the ceiling route, then the maths). Raises ValueError if the A-0
+    record is inconsistent (main maps that to exit 3).
     """
-    t = results["tasks"]
-    # Both attempts per arm, fixed order: (J-01 a1, J-01 a2, J-02 a1, J-02 a2).
-    A = [t[tid][att]["A"] for tid in TASK_IDS for att in ATTEMPTS]
-    C = [t[tid][att]["C"] for tid in TASK_IDS for att in ATTEMPTS]
-    A_cold = [t[tid]["attempt-1"]["A"] for tid in TASK_IDS]
-    A_hot = [t[tid]["attempt-2"]["A"] for tid in TASK_IDS]
-    C_hot = [t[tid]["attempt-2"]["C"] for tid in TASK_IDS]
-
     notes = []
 
     # ---- A-0: admission precondition. Runs FIRST, gates everything. ----
-    a0_state, a0_detail, a0_problems = a0_status(results)
+    a0_state, a0_detail, a0_problems, admitted, parked = a0_status(results)
+    if a0_state == "error":
+        raise ValueError("A-0 record inconsistent: " + "; ".join(a0_problems))
     gates = [("A-0 cold-baseline admission", a0_state == "ok",
-              a0_detail + ("; admitted, cold solo FAILed every snapshot"
+              a0_detail + ("; admitted set carries the experiment"
                            if a0_state == "ok" else "; NOT ADMITTED"))]
+    if parked:
+        notes.append("A-0 parked (cold solo PASSed the frozen checker; brief section 5 "
+                     "park-and-continue, no spend): " + ", ".join(parked))
     if a0_state == "unmet":
-        for p in a0_problems:
-            notes.append("A-0: " + p)
-        notes.append("INCONCLUSIVE: no admitted cold failure — the recovery question is "
-                     "not askable on this substrate, and a ceiling baseline never prints PASS")
+        notes.append("INCONCLUSIVE: no sealed snapshot was admitted — every cold solo "
+                     "passed, so the recovery question is not askable on this substrate, "
+                     "and a ceiling baseline never prints PASS")
         return gates, "INCONCLUSIVE", notes
 
+    # Scope every gate below to the ADMITTED set (brief section 5).
+    t = results["tasks"]
+    _require_records(t, admitted)
+    A = [t[tid][att]["A"] for tid in admitted for att in ATTEMPTS]
+    C = [t[tid][att]["C"] for tid in admitted for att in ATTEMPTS]
+    A_cold = [t[tid]["attempt-1"]["A"] for tid in admitted]
+    A_hot = [t[tid]["attempt-2"]["A"] for tid in admitted]
+    C_hot = [t[tid]["attempt-2"]["C"] for tid in admitted]
+
     # ---- cold_failed from the attempt-1 SOLO records (never from meta) ----
-    cold_failed = [tid for tid in TASK_IDS if not t[tid]["attempt-1"]["A"]["success"]]
+    cold_failed = [tid for tid in admitted if not t[tid]["attempt-1"]["A"]["success"]]
 
     # Ceiling route: with no cold failure the parity clause would be vacuously true. Hold
     # H-1 at FAIL ("void") and return INCONCLUSIVE — never PASS (SYN-006 section 5).
     if not cold_failed:
         gates.append(("H-1 recovery parity", False,
-                      "cold solo passed every task — recovery question VOID (ceiling baseline)"))
-        notes.append("INCONCLUSIVE: the cold solo passed every task, so H-1 has nothing to "
-                     "test — a ceiling baseline is not evidence and never prints PASS")
+                      "cold solo passed every admitted task — recovery question VOID "
+                      "(ceiling baseline)"))
+        notes.append("INCONCLUSIVE: the cold solo passed every admitted task, so H-1 has "
+                     "nothing to test — a ceiling baseline is not evidence and never "
+                     "prints PASS")
         return gates, "INCONCLUSIVE", notes
 
     a_cps = cost_per_solved(A)
     c_cps = cost_per_solved(C)
+    n_adm = len(admitted)
 
     # ---- H-1 recovery parity (gating, conditional) ----
     a_hot_succ = sum(r["success"] for r in A_hot)
@@ -173,7 +250,7 @@ def evaluate(results):
     missed = [tid for tid in cold_failed if not t[tid]["attempt-2"]["A"]["success"]]
     h1b = not missed
     h1 = h1a and h1b
-    h1_detail = (f"A-hot {a_hot_succ}/2 vs C-hot {c_hot_succ}/2; "
+    h1_detail = (f"A-hot {a_hot_succ}/{n_adm} vs C-hot {c_hot_succ}/{n_adm}; "
                  f"cold-failed (solo) {cold_failed}, "
                  + (f"A-hot missed {missed}" if missed else "A-hot solved all of them"))
     gates.append(("H-1 recovery parity", h1, h1_detail))
@@ -197,7 +274,8 @@ def evaluate(results):
     c_hot_dup = mean([r["duplication"] for r in C_hot])
     r_cov = next((r for r in A + C if r["reasoning_coverage"] < 1.0), None)
     gates.append(("H-4a traces", cov_min >= 1.0,
-                  f"min reasoning coverage {cov_min:.3f} over all 8 runs (need 1.000)"
+                  f"min reasoning coverage {cov_min:.3f} over all {len(A + C)} runs "
+                  f"(need 1.000)"
                   + (f"; low record: success={r_cov['success']}" if r_cov else "")))
     gates.append(("H-4b unsupported", c_unsup == 0, f"C total unsupported {c_unsup}"))
     gates.append(("H-4c duplication", a_hot_dup <= a_cold_dup,
@@ -206,7 +284,7 @@ def evaluate(results):
 
     # ---- H-3 lineage lever (reported, not gating) ----
     h3_rows = []
-    for tid in TASK_IDS:
+    for tid in admitted:
         ac = t[tid]["attempt-1"]["A"]["success"]
         ah = t[tid]["attempt-2"]["A"]["success"]
         cc = t[tid]["attempt-1"]["C"]["success"]
@@ -214,9 +292,9 @@ def evaluate(results):
         h3_rows.append(f"{tid}: A-cold {'PASS' if ac else 'FAIL'} -> A-hot {'PASS' if ah else 'FAIL'}; "
                        f"C-cold {'PASS' if cc else 'FAIL'} -> C-hot {'PASS' if ch else 'FAIL'}")
 
-    # ---- kill condition: on every task, A-hot ~= A-cold (success and cost) ----
+    # ---- kill condition: on every admitted task, A-hot ~= A-cold (success and cost) ----
     kill_rows, kill_all = [], True
-    for tid in TASK_IDS:
+    for tid in admitted:
         ac, ah = t[tid]["attempt-1"]["A"], t[tid]["attempt-2"]["A"]
         same_succ = ac["success"] == ah["success"]
         drift = (abs(ah["cost_usd"] - ac["cost_usd"]) / ac["cost_usd"]
@@ -227,14 +305,14 @@ def evaluate(results):
     kill_msg = (("KILL TRIPPED: lineage moves the solo nothing — " + "; ".join(kill_rows))
                 if kill_all else ("kill clear — " + "; ".join(kill_rows)))
 
-    # ---- refutation: C-hot passes a task A-hot fails ----
-    refuted = [tid for tid in TASK_IDS
+    # ---- refutation: C-hot passes an admitted task A-hot fails ----
+    refuted = [tid for tid in admitted
                if t[tid]["attempt-2"]["C"]["success"] and not t[tid]["attempt-2"]["A"]["success"]]
 
-    notes = ["H-3 lineage lever (reported): " + " | ".join(h3_rows),
-             "diversity (reported): A-hot " + f"{mean([r['diversity'] for r in A_hot]):.2f}"
-             + " vs C-hot " + f"{mean([r['diversity'] for r in C_hot]):.2f}",
-             kill_msg]
+    notes += ["H-3 lineage lever (reported): " + " | ".join(h3_rows),
+              "diversity (reported): A-hot " + f"{mean([r['diversity'] for r in A_hot]):.2f}"
+              + " vs C-hot " + f"{mean([r['diversity'] for r in C_hot]):.2f}",
+              kill_msg]
     if refuted:
         notes.append(f"REFUTED: C-hot recovered task(s) A-hot failed — {refuted}")
 
@@ -269,9 +347,9 @@ def main():
         return 3
 
     # A-0 shape errors surface before anything else (no seal needed to spot a bad record).
-    a0_state, _, a0_problems = a0_status(results)
+    a0_state, _, a0_problems, _adm, _park = a0_status(results)
     if a0_state == "error":
-        print("ERROR: A-0 record unreadable")
+        print("ERROR: A-0 record unreadable or inconsistent")
         for p in a0_problems:
             print(f"  ! {p}")
         return 3
@@ -289,12 +367,13 @@ def main():
             print(f"  ! {p}")
         print("Any snapshot edit after freeze = new EXP number. No verdict.")
         return 3
-    print("SEAL CHECK: INTACT (J-01/J-02 attempt-1/attempt-2 match FREEZE.json)")
+    print(f"SEAL CHECK: INTACT ({'/'.join(freeze_exp010.SNAPSHOTS)} match FREEZE.json)")
 
     try:
         gates, verdict, notes = evaluate(results)
-    except KeyError as e:
-        print(f"ERROR: results file missing field {e} (see results.template_010.json)")
+    except (KeyError, TypeError, ValueError) as e:
+        print(f"ERROR: results file unusable {type(e).__name__}: {e} "
+              "(see results.template_010.json)")
         return 3
 
     print("\nGATE:")

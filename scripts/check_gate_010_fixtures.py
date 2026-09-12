@@ -24,6 +24,7 @@ FIXTURES = EXP / "fixtures"
 
 EXPECTED = {
     "results_fixture_graduate.json": "GRADUATE",
+    "results_fixture_park_continue_graduate.json": "GRADUATE",
     "results_fixture_park_no_recovery.json": "PARK",
     "results_fixture_close_kill.json": "CLOSE",
     "results_fixture_close_refute.json": "CLOSE",
@@ -31,6 +32,7 @@ EXPECTED = {
     "results_fixture_inconclusive_ceiling.json": "INCONCLUSIVE",
 }
 SCHEMA_ERROR = "results_fixture_error_schema.json"
+DECLARED_SET_ERROR = "results_fixture_error_declared_set.json"
 
 
 def load_gate():
@@ -64,12 +66,15 @@ def main():
         for n in notes:
             print(f"         (i) {n}")
 
-    # Schema error route: meta.cold_baseline missing -> exit 3 through main()
-    sys.argv = ["benchmark_gate_010.py", str(FIXTURES / SCHEMA_ERROR)]
-    rc = gate.main()
-    ok = rc == 3
-    bad += 0 if ok else 1
-    print(f"[{'ok' if ok else 'FAIL'}] {SCHEMA_ERROR}: exit={rc} (expected 3)")
+    # Error routes through main(): missing meta.cold_baseline, and a declared
+    # admitted_tasks set that disagrees with cold_baseline (an admitted snapshot
+    # silently dropped). Both must exit 3, never a verdict.
+    for err_name in (SCHEMA_ERROR, DECLARED_SET_ERROR):
+        sys.argv = ["benchmark_gate_010.py", str(FIXTURES / err_name)]
+        rc = gate.main()
+        ok = rc == 3
+        bad += 0 if ok else 1
+        print(f"[{'ok' if ok else 'FAIL'}] {err_name}: exit={rc} (expected 3)")
 
     print(f"\n{'ALL FIXTURES MATCH' if bad == 0 else f'{bad} FIXTURE(S) MISMATCHED'}")
     return 0 if bad == 0 else 1

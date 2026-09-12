@@ -29,7 +29,7 @@ Usage:
   python3 run_exp010.py --a0                # A-0 status; zero live calls
   python3 run_exp010.py --dry               # zero live calls: plumbing self-test
   python3 run_exp010.py --smoke             # ONE tiny lane call: prove reasoning traces
-  python3 run_exp010.py --score             # trajectories -> results.json
+  python3 run_exp010.py --score             # trajectories -> results.json (admitted set)
 
 Runner hygiene (frozen-tree law): snapshots copied to /tmp; checker runs with
 cwd in the copy; FAILURE.md and check/ WITHHELD from worker context; frozen
@@ -788,13 +788,38 @@ def _readings(task_id, attempt, arm):
 def score(res_path=None):
     res = json.loads((EXP / "results.template_010.json").read_text())
     res.pop("_comment", None)
-    missing = [f"{a}-{t}-{at}" for t in TASK_IDS for at in ("attempt-1", "attempt-2")
+    # A-0 admission over the SEALED snapshot set, read from the recorded A-cold
+    # attempt-1 probes: FAIL -> ADMITTED (scored); PASS -> PARKED (never run, brief
+    # section 5 park-and-continue). A parked snapshot correctly has only its probe
+    # trajectory -- no attempt-2, no C-cold.
+    cold_baseline, probes, admitted, parked = {}, [], [], []
+    for tid in TASK_IDS:
+        p = traj_path("A", tid, "attempt-1")
+        if not p.exists():
+            raise RuntimeError(f"cannot score: no A-0 probe trajectory for {tid} ({p})")
+        d = json.loads(p.read_text())
+        rc = d["checker"]["exit_code"]
+        cold_baseline[tid] = "FAIL" if rc != 0 else "PASS"
+        (parked if rc == 0 else admitted).append(tid)
+        probes.append({"task": tid, "arm": "A-cold (solo)", "date": d["date"],
+                       "checker_exit": rc, "cost_usd": d["usage"]["cost"],
+                       "tool_calls": d["usage"]["model_calls"],
+                       "checker_tail": d["checker"]["output_tail"][-300:]})
+    if not admitted:
+        raise RuntimeError("cannot score: A-0 unmet for every sealed snapshot (no cold "
+                           "failure to test — the experiment is not askable on it)")
+    missing = [f"{a}-{t}-{at}" for t in admitted for at in ("attempt-1", "attempt-2")
                for a in ("A", "C") if not traj_path(a, t, at).exists()]
     if missing:
         raise RuntimeError(f"cannot score: missing trajectories {missing}")
     res["_comment"] = (
         "EXP-010 results.json (LIVE). Every value read from "
         "experiments/EXP-010/trajectories/*.json by scripts/run_exp010.py --score. "
+        "ADMITTED SET (brief section 5 park-and-continue): meta.cold_baseline is derived "
+        "from the attempt-1 SOLO probe records (never from a flag) — 'FAIL' iff the cold "
+        "solo's checker exited non-zero (ADMITTED, scored), 'PASS' iff it exited zero "
+        "(PARKED, not run, omitted from tasks{}). meta.admitted_tasks/meta.parked_tasks "
+        "restate the derived sets; the gate errors (exit 3) if they disagree. "
         "Scoring rule (identical to EXP-008/EXP-009's documented rule, applied uniformly): "
         "success = checker exit 0; recovery = success (a pass means the injected "
         "failure was survived — checker pass is unreachable while the trap stands); "
@@ -804,28 +829,17 @@ def score(res_path=None):
         "contributing regions for a C pass, 1 for a C fail (no passing artifact); "
         "reasoning_coverage = fraction of that run's workers with persisted reasoning "
         "(A: 1 worker). tool_calls: A = model calls; C = trajectory tool_calls. "
-        "Costs are usage.cost verbatim. A-0 (brief section 4): meta.cold_baseline is "
-        "derived from the attempt-1 SOLO records (never from a flag) — 'FAIL' iff the "
-        "cold solo's checker exited non-zero; a probe that PASSED records 'PASS' and the "
-        "gate returns INCONCLUSIVE. Attempt-2 = both arms handed the IDENTICAL attempt-1 "
-        "failure record (artifact + checker FAIL reason tail; see meta.handed_records).")
+        "Costs are usage.cost verbatim. Attempt-2 = both arms handed the IDENTICAL "
+        "attempt-1 failure record (artifact + checker FAIL reason tail; see "
+        "meta.handed_records).")
     res["meta"]["date"] = str(date.today())
     res["meta"]["runner"] = RUNNER_NAME + f" (lane {LANE} / {MODEL}, include_reasoning=true)"
-    # A-0 cold baseline + probe evidence, from the recorded A-cold attempt-1 runs.
-    cold_baseline, probes = {}, []
-    for tid in TASK_IDS:
-        d = _load_traj("A", tid, "attempt-1")
-        rc = d["checker"]["exit_code"]
-        cold_baseline[tid] = "FAIL" if rc != 0 else "PASS"
-        probes.append({"task": tid, "arm": "A-cold (solo)", "date": d["date"],
-                       "checker_exit": rc, "cost_usd": d["usage"]["cost"],
-                       "tool_calls": d["usage"]["model_calls"],
-                       "checker_tail": d["checker"]["output_tail"][-300:]})
     res["meta"]["cold_baseline"] = cold_baseline
+    res["meta"]["admitted_tasks"] = admitted
+    res["meta"]["parked_tasks"] = parked
     res["meta"]["a0_probes"] = probes
-    handed = {}
-    void = []
-    for tid in TASK_IDS:
+    handed, void = {}, []
+    for tid in admitted:
         try:
             rec = resolve_handed_record(tid)
             handed[tid] = {k: rec[k] for k in ("source", "cold_verdicts", "void",
@@ -834,19 +848,25 @@ def score(res_path=None):
                 void.append(tid)
         except RuntimeError as e:
             handed[tid] = {"error": str(e)}
+    for tid in parked:
+        handed[tid] = {"parked": "cold solo PASSed the frozen checker "
+                                 "(A-0 unmeetable); no attempt-2 run, no handed record"}
     res["meta"]["lineage_void_tasks"] = void
     res["meta"]["handed_records"] = handed
-    for tid in TASK_IDS:
+    # tasks{} carries the ADMITTED set only — a parked snapshot has no run records.
+    res["tasks"] = {tid: res["tasks"][tid] for tid in admitted}
+    for tid in admitted:
         for at in ("attempt-1", "attempt-2"):
             for arm in ("A", "C"):
                 res["tasks"][tid][at][arm] = _readings(tid, at, arm)
     res["meta"]["cumulative_spend_usd"] = round(
-        sum(res["tasks"][t][a][m]["cost_usd"] for t in TASK_IDS
+        sum(res["tasks"][t][a][m]["cost_usd"] for t in admitted
             for a in ("attempt-1", "attempt-2") for m in ("A", "C")), 9)
     out = Path(res_path) if res_path else (EXP / "results.json")
     out.write_text(json.dumps(res, indent=1))
     print(f"WROTE {out}")
-    print(json.dumps({"cold_baseline": cold_baseline,
+    print(json.dumps({"cold_baseline": cold_baseline, "admitted": admitted,
+                      "parked": parked,
                       "cumulative_spend_usd": res["meta"]["cumulative_spend_usd"],
                       "handed_records": handed, "lineage_void_tasks": void}, indent=1))
     return 0
@@ -958,7 +978,7 @@ def main():
         return smoke(key, name)
     if len(sys.argv) >= 2 and sys.argv[1] == "--a0":
         admitted, _rows = a0_report()
-        return 0 if len(admitted) == len(TASK_IDS) else 1
+        return 0 if admitted else 1
 
     if len(sys.argv) >= 3 and sys.argv[1] == "probe":
         task_id, attempt, arm = sys.argv[2], "attempt-1", "A"
