@@ -49,6 +49,8 @@ Usage:
   python3 scripts/run_exp012.py --dispatch-check    # ZERO live calls: the arm/phase rule
   python3 scripts/run_exp012.py --react-check       # ZERO live calls: the reactivation rule
   python3 scripts/run_exp012.py --admission         # ZERO live calls: A-0 from draws 1-5
+  python3 scripts/run_exp012.py --finalize C_single_R1 1   # ZERO live calls: adopt a run a dead
+                                                    #   attempt left unrelocated ($0.00 recovery)
   python3 scripts/run_exp012.py A_cold 1            # one live run (substrate + gate + dry first)
   python3 scripts/run_exp012.py A_R1 1              # ...
   python3 scripts/run_exp012.py C_single_R1 1       # ...
@@ -108,6 +110,20 @@ ARM_LABEL = {
 }
 RECORD_FORM = "R1"
 RECORD_LABEL = "R1 reason-only"
+
+# The arm constant each PRODUCER is invoked with — and therefore the file name it writes.
+# `run_exp011.run_c_debug` names its trajectory from the constant it is CALLED with; `run_solo`
+# and `run_colony` from the arm they are PASSED. The runner finds a finished run by NAME
+# (`raw_traj_path`). Deriving the invocation and the expected name from ONE dict is the repair
+# for 2026-09-12T18:24Z: `e_name` was built from EXP-012's arm name, so the frozen colony runner
+# wrote `C_single-…` while the live path searched for `C_single_R1-…` and `relocate()` raised
+# FileNotFoundError *after* a paid 3-worker colony run had been billed and written to disk.
+PRODUCER_ARM = {COLD_ARM: COLD_ARM, CONTROL: CONTROL, TREATMENT: "C_single", REACT: REACT}
+
+
+def raw_traj_path(arm):
+    """Where `arm`'s producer writes its trajectory before relocation (one per arm and draw)."""
+    return TRAJ / f"{PRODUCER_ARM[arm]}-{TASK_ID}-{ATTEMPT}-mimo-v2.5.json"
 
 DRAWS_PRIMARY, DRAWS_COHORT2, PROBE_DRAWS = 15, 30, 5
 CORE_PROPERTY = "test_iii_transient_failure_still_commits_once"   # brief section 6.2
@@ -1117,6 +1133,55 @@ def equivalence_check():
           f"{frozen_raised or 'DID NOT RAISE'} (the copy defines that branch: "
           f"label={cold_traj.get('arm_label')!r})")
 
+    # (d) the branch the frozen COLONY runner cannot execute: a colony run with NO record.
+    #     Draw 2's cold source failed by COLLECTION, so the registered EMPTY record is handed and
+    #     `record` is None. 2026-09-12T19:43Z: the frozen `run_c_debug` built its arm label from
+    #     `record['form_label']`, raised TypeError *after* three paid worker calls, and wrote no
+    #     trajectory. This asserts that crash as a fact (not an assumption), shows it happens
+    #     AFTER the money is spent, and shows the copy carrying the branch — which is what
+    #     licenses running the copy for the whole treatment arm (one implementation per arm).
+    saved = R.call_model
+    a3 = Path(tempfile.mkdtemp(prefix="exp012-eq-coldcolony-"))
+    try:
+        R.call_model = _stub_call
+        frozen_colony_raised, frozen_colony_calls = None, []
+        _stub_call.calls = []
+        try:
+            with redirect_frozen_traj(a3, silence_events=True):
+                E.run_c_debug(TASK_ID, ATTEMPT, PRODUCER_ARM[TREATMENT], "dry-stub-key",
+                              "dry-stub", task_src, None, inherited)
+        except TypeError as e:
+            frozen_colony_raised = f"TypeError: {e}"
+        frozen_colony_calls = list(_stub_call.calls)
+        _stub_call.calls = []
+        run_colony(TASK_ID, ATTEMPT, PRODUCER_ARM[TREATMENT], "dry-stub-key", "dry-stub",
+                   task_src, None, inherited, react=False, header_fn=E._hot_header,
+                   label=ARM_LABEL[TREATMENT], traj_dir=a3)
+        nopath = a3 / f"{PRODUCER_ARM[TREATMENT]}-{TASK_ID}-{ATTEMPT}-mimo-v2.5.json"
+        copyless = _read_json(nopath) if nopath.exists() else None
+    finally:
+        R.call_model = saved
+        shutil.rmtree(a3, ignore_errors=True)
+
+    if not frozen_colony_raised:
+        problems.append("the frozen colony runner did NOT raise on the record-less branch — the "
+                        "live path runs the copy for the whole treatment arm, and that is only "
+                        "licensed while the frozen runner is undefined there")
+    elif not frozen_colony_calls:
+        problems.append("the frozen colony runner's record-less crash happened before any model "
+                        "call — re-read the copy's justification (it must die AFTER the work is "
+                        "paid for, which is the cost that makes the copy mandatory)")
+    if copyless is None:
+        problems.append("the colony copy wrote no trajectory on the record-less branch")
+    elif copyless.get("handed_record") is not None or copyless.get("arm") != PRODUCER_ARM[TREATMENT]:
+        problems.append("the colony copy's record-less branch did not produce a complete "
+                        "trajectory")
+    else:
+        print(f"  the frozen colony runner on the record-less branch: {frozen_colony_raised} "
+              f"after {len(frozen_colony_calls)} paid call(s); the copy defines it "
+              f"(label={copyless.get('arm_label')!r}, handed_record="
+              f"{copyless.get('handed_record')!r})")
+
     if problems:
         print("EQUIVALENCE CHECK: FAILED")
         for p in problems:
@@ -1124,6 +1189,67 @@ def equivalence_check():
         return 1
     print("EQUIVALENCE CHECK: OK — with the hook off the copied colony loop is field-for-field "
           "identical to the frozen run_exp011.run_c_debug (stubbed model, $0.00, no key read).")
+    return 0
+
+
+def naming_check():
+    """PROVE each producer's file name is the name the live path searches for. $0.00, stubbed.
+
+    `run_arm` finds a finished run by NAME (`raw_traj_path(arm)`); every producer names its
+    trajectory from the arm constant it is INVOKED with. The two must be the same string for
+    every registered arm. This runs each producer against the stub — no key, no network — into a
+    throwaway directory and compares the file that actually lands with the name the runner
+    searches for.
+
+    Why it exists (the lab's own scar tissue, 2026-09-12T18:24Z): the first `--dry` proved the
+    frozen colony runner writes `C_single-…` by calling it directly and reading that name, and
+    the live path still searched for `C_single_R1-…`, so a paid 3-worker colony run died in
+    `relocate()` with both of its calls already billed and its trajectory written. A verification
+    that checks the producer in isolation does not verify the COUPLING between the producer and
+    the search — that coupling is what this checks, arm by arm.
+    """
+    problems = []
+    task_src = frozen_task_src()
+    regions = E.regions_of(task_src)
+    inherited = [{"region": r["label"], "kind": "inhibit", "strength": R.INHIBIT_STRENGTH,
+                  "evidence": "naming fixture", "round": 0, "inherited": True} for r in regions]
+    saved = R.call_model
+    tmp = Path(tempfile.mkdtemp(prefix="exp012-naming-"))
+    try:
+        R.call_model = _stub_call
+        for arm in ARMS:
+            d = tmp / arm
+            d.mkdir()
+            _stub_call.calls = []
+            if KIND[arm] == "solo":
+                run_solo(TASK_ID, ATTEMPT, PRODUCER_ARM[arm], "dry-stub-key", "dry-stub",
+                         task_src, EQUIV_FIXTURE_RECORD if arm != COLD_ARM else None,
+                         traj_dir=d)
+            elif arm == TREATMENT:
+                with redirect_frozen_traj(d, silence_events=True):
+                    E.run_c_debug(TASK_ID, ATTEMPT, PRODUCER_ARM[arm], "dry-stub-key",
+                                  "dry-stub", task_src, EQUIV_FIXTURE_RECORD, inherited)
+            else:
+                run_colony(TASK_ID, ATTEMPT, PRODUCER_ARM[arm], "dry-stub-key", "dry-stub",
+                           task_src, EQUIV_FIXTURE_RECORD, inherited, react=True, traj_dir=d)
+            wrote = sorted(p.name for p in d.glob("*.json"))
+            want = raw_traj_path(arm).name
+            if wrote != [want]:
+                problems.append(f"{arm}: the producer wrote {wrote} but the runner searches for "
+                                f"[{want}] — a live run would die in relocate() after paying")
+            else:
+                print(f"  naming: {arm:12} producer -> {want}  (what run_arm searches for)")
+    finally:
+        R.call_model = saved
+        shutil.rmtree(tmp, ignore_errors=True)
+    if problems:
+        print("RAW-NAME CHECK: FAILED")
+        for p in problems:
+            print(f"  ! {p}")
+        return 1
+    print(f"RAW-NAME CHECK: OK — for every one of the {len(ARMS)} arms, the trajectory a "
+          "producer writes is the trajectory the live runner searches for (stubbed model, "
+          "$0.00, no key read, no network).")
     return 0
 
 
@@ -1429,6 +1555,181 @@ def seal_hash():
     return hashlib.sha256((TASKS / "FREEZE.json").read_bytes()).hexdigest()
 
 
+def require_produced(arm, raw_path):
+    """The naming guard: the file the producer wrote must be the file this runner searches for.
+
+    A name that drifts between the invocation and the search is not a cosmetic bug. By the time
+    the search happens the run has already been paid for, and a silent miss leaves a billed
+    trajectory on disk that no draw is ever scored from (2026-09-12T18:24Z, the `C_single_R1`
+    abort). Refuse loudly, name the files that ARE in the store, and point at the recovery path.
+    """
+    if raw_path.exists():
+        return True
+    others = sorted(p.name for p in TRAJ.glob(f"*{TASK_ID}-{ATTEMPT}-mimo-v2.5.json"))
+    raise SystemExit(
+        f"REFUSING to book {arm}: the run returned but wrote no trajectory at the name this "
+        f"runner expects ({raw_path.name}). Files in the store for this snapshot: {others}. If "
+        f"one of those is this attempt's own output (its `task` is {TASK_ID}-{ATTEMPT} and its "
+        f"arm constant is {PRODUCER_ARM[arm]!r}), adopt it at $0.00 with "
+        f"`python3 scripts/run_exp012.py --finalize {arm} <draw>` — do not re-run this draw "
+        f"first, because a re-run spends the same money twice.")
+
+
+def complete_attempt(arm, draw, raw_path, rc, seed, rho, record, ctr, c, origin=None):
+    """Everything that happens to a run AFTER its producer returns: relocate to the draw-scoped
+    name, stamp EXP-012's block, derive the record at the recording site, emit the hill events,
+    close the counter and close the ledger attempt.
+
+    Shared by `run_arm` (a fresh live run) and `finalize` (adopting a trajectory a dead attempt
+    left behind) so the two can never disagree about what a completed run looks like. `rc` is the
+    producer's own returned exit; it is checked against the exit the record re-derives, and a
+    disagreement is recorded in the record before the books close (never smoothed).
+    """
+    dst = relocate(raw_path, traj_path(arm, draw))
+    t = _read_json(dst)
+    t["experiment"] = "EXP-012"
+    t["draw"] = draw
+    t["arm"] = arm
+    t["arm_label"] = ARM_LABEL[arm]
+    t["exp012"] = {"snapshot": SNAPSHOT, "brief": "experiments/EXP-012/brief.md (2026-09-12)",
+                   "arm": arm, "draw": draw, "kind": KIND[arm],
+                   "reactivation": bool(arm == REACT), "record_form": RECORD_FORM,
+                   "seeded_hill": seed,
+                   # the draw's own rho block as it stood when this hot arm ran (the empty record
+                   # for a draw whose cold source did not fail at PROPERTY level) -- the source
+                   # results.json reads, so the record is EVIDENCE at the recording site, never
+                   # re-derived or injected by the scorer.
+                   "rho": (None if arm == COLD_ARM else rho),
+                   # what this arm was actually handed, as it was handed: null means no record
+                   # was handed at all (the EMPTY-record draws).
+                   "handed_record": (None if arm == COLD_ARM or record is None else
+                                     {"hash": rho["handed_record_hash"], "form": record["form"],
+                                      "applicable": rho["applicable"],
+                                      "properties": list(rho["properties"]),
+                                      "payload_chars": record["payload_chars"]})}
+    if origin:
+        # $0.00 recovery, stated where the run is scored from: a finalized attempt is the same
+        # object a live attempt produces, plus this field saying how it got here.
+        t["exp012"]["finalized_from"] = origin
+    _write_json(dst, t)
+
+    rec = derive_record(dst, frozen_task_src(), write_into=dst)
+    mismatch = None
+    if rc is not None and int(rc) != int(rec["checker_exit"]):
+        mismatch = int(rc)
+        t = _read_json(dst)
+        t["record_012"]["producer_exit_disagrees_with_record"] = mismatch
+        _write_json(dst, t)
+    E._emit_hill_events(dst)
+    c.update({"status": "done", "finished_at": R.now_iso(), "checker_exit": rec["checker_exit"],
+              "checker_state": rec["checker_state"], "failure_mode": rec["failure_mode"],
+              "conversion": rec["conversion"], "cost_usd": rec["cost_usd"],
+              "tool_calls": rec["tool_calls"], "rounds": rec["rounds"],
+              "wall_clock_s": rec["wall_clock_s"]})
+    if origin:
+        c["finalized_from"] = origin
+    _write_json(ctr, c)
+    entry = {"event": "attempt_finished", "arm": arm, "draw": draw,
+             "attempt": int(c.get("attempts", 1)), "cost_usd": rec["cost_usd"],
+             "tool_calls": rec["tool_calls"], "checker_exit": rec["checker_exit"],
+             "checker_state": rec["checker_state"], "failure_mode": rec["failure_mode"],
+             "conversion": rec["conversion"], "trajectory": dst.name}
+    if origin:
+        entry["note"] = origin
+    _ledger_append(entry)
+    assert_seed_identical(draw)
+    print(f"RECORDED {dst.name}: state={rec['checker_state']} mode={rec['failure_mode']} "
+          f"conversion={rec['conversion']} failing={rec['failing_properties']} "
+          f"replay_agrees={rec['replay_agrees']} cost=${rec['cost_usd']:.6f} "
+          f"calls={rec['tool_calls']} rounds={rec['rounds']}", flush=True)
+    print(f"SPEND so far: ${cumulative_spend():.6f} of the ${STOP_LINE_USD:.2f} stop-line "
+          f"({ledger_totals()[3]}); next: python3 scripts/run_exp012.py --status", flush=True)
+    if mismatch is not None:
+        raise SystemExit(f"FATAL, books closed first: {dst.name} records exit "
+                         f"{rec['checker_exit']} while the producer returned {mismatch} — the "
+                         "run and its record disagree and the next tick must say which is right "
+                         "(the disagreement is recorded in the trajectory).")
+    return rec["checker_exit"]
+
+
+def finalize(arm, draw):
+    """Adopt a completed run whose trajectory was never relocated. $0.00, no lane call.
+
+    `run_arm` announces the attempt, runs the producer, and only THEN relocates, stamps and
+    derives. If the process dies in between — 2026-09-12T18:24Z, the raw-name defect — the paid
+    output is still on disk under the producer's own name and its cost is still in the
+    trajectory's own `usage`. The trajectory IS the record, so this adopts it through the SAME
+    tail a live run uses (`complete_attempt`), which is why a finalized attempt is the same
+    object a live attempt produces, plus one field that says how it got here.
+
+    It refuses to author evidence: before adopting, the draw's own cold source must independently
+    imply what the run was handed (`rho`/`handed_record`, brief section 5) and, for a colony arm,
+    the hill it started from (`seed_hill`, brief section 4.2). A mismatch means the file is not
+    this draw's run and adopting it would be fabrication.
+    """
+    if arm not in ARMS:
+        raise SystemExit(f"unknown arm {arm!r} (arms: {', '.join(ARMS)})")
+    if have_traj(arm, draw):
+        raise SystemExit(f"{traj_name(arm, draw)} already exists — a recorded run is never "
+                         "replaced, so there is nothing to finalize")
+    raw = raw_traj_path(arm)
+    if not raw.exists():
+        others = sorted(p.name for p in TRAJ.glob(f"*{TASK_ID}-{ATTEMPT}-mimo-v2.5.json"))
+        raise SystemExit(f"nothing to finalize for {arm} draw {draw}: {raw.name} does not exist "
+                         f"(files in the store for this snapshot: {others})")
+    ctr = counter_path(arm, draw)
+    c = _read_json(ctr) if ctr.exists() else {}
+    if c.get("status") == "done":
+        raise SystemExit(f"the counter for {arm} draw {draw} says done while "
+                         f"{traj_name(arm, draw)} is missing — that is a defect to write down, "
+                         "not to paper over")
+    t = _read_json(raw)
+    if t.get("task") != f"{TASK_ID}-{ATTEMPT}":
+        raise SystemExit(f"{raw.name} is a run of {t.get('task')!r}, not {TASK_ID}-{ATTEMPT} — "
+                         "refusing to adopt a trajectory from another snapshot")
+    task_src = frozen_task_src()
+    regions = E.regions_of(task_src)
+    seed = rho = record = None
+    if arm != COLD_ARM:
+        cold = load_traj(COLD_ARM, draw)          # raises if this draw has no cold source
+        rho, record = extract_rho(draw, task_src, regions)
+        handed = t.get("handed_record") or {}
+        if record is None:
+            if handed:
+                raise SystemExit(f"{raw.name} carries a handed record (form "
+                                 f"{handed.get('form')!r}) but draw {draw}'s cold source failed "
+                                 "at no PROPERTY level — refusing to adopt a run whose "
+                                 "assignment the cold source does not imply")
+        else:
+            if handed.get("payload_chars") != record["payload_chars"]:
+                raise SystemExit(f"handed-record mismatch: {raw.name} was handed "
+                                 f"{handed.get('payload_chars')} chars, draw {draw}'s own cold "
+                                 f"source implies {record['payload_chars']} — refusing to adopt")
+            if handed.get("rho_property") not in rho["properties"]:
+                raise SystemExit(f"handed-record mismatch: {raw.name} names "
+                                 f"{handed.get('rho_property')!r}, draw {draw}'s cold source "
+                                 f"fails {rho['properties']} — refusing to adopt")
+        if arm in COLONY_ARMS:
+            seed = seed_hill(draw, cold["content"], regions, task_src)
+            expect = "inherited " + "; ".join(
+                f"{tr['region']}:{tr['kind']}@{tr['strength']}"
+                for tr in seed["trails"] if tr.get("inherited"))
+            if expect not in (t.get("hill_start") or ""):
+                raise SystemExit(f"hill mismatch: {raw.name} started from "
+                                 f"{t.get('hill_start')!r}, draw {draw}'s cold source implies "
+                                 f"{expect!r} — refusing to adopt")
+    origin = (f"finalized at {R.now_iso()} from {raw.name}: the producer wrote this run's "
+              f"trajectory and relocate() searched for a different name (2026-09-12T18:24Z, the "
+              f"raw-name defect); recovered offline at $0.00 with no lane call, record "
+              f"re-derived at its recording site")
+    n_rounds = len(t.get("rounds") or []) if "colony" in (t.get("arm_kind") or "") else None
+    print(f"ADOPTING {raw.name} as {arm} draw {draw}: "
+          + (f"{n_rounds} round(s), " if n_rounds is not None else "")
+          + f"{t.get('tool_calls')} tool call(s), checker exit {t.get('checker_exit')} — $0.00, "
+            "no lane call, no model invoked", flush=True)
+    return complete_attempt(arm, draw, raw, None, seed, rho, record, ctr, c, origin=origin)
+
+
 def run_arm(arm, draw):
     """One live run of one arm. Counters first, key last; a completed counter is never rerun."""
     ok, why = arm_ok(arm, draw, live=True)
@@ -1473,6 +1774,7 @@ def run_arm(arm, draw):
     record = None
     inherited = None
     seed = None
+    rho = None
     if arm != COLD_ARM:
         cold = load_traj(COLD_ARM, draw)
         rho, record = extract_rho(draw, task_src, regions)
@@ -1491,74 +1793,33 @@ def run_arm(arm, draw):
             print(f"SEEDED HILL draw {draw}: {len(inherited)} inhibit trail(s), "
                   f"0 attract, {len(seed['artifacts'])} read-only artifact(s)", flush=True)
 
-    e_name = f"{arm if arm != REACT else 'C_react'}-{TASK_ID}-{ATTEMPT}-mimo-v2.5.json"
-    raw_path = TRAJ / e_name
+    raw_path = raw_traj_path(arm)
     if raw_path.exists():
-        # A trajectory under the frozen runner's own name from a previous attempt means a run
-        # died between its write and its relocation. Never delete it: park it under an orphan
-        # name and carry on (the counter file is the record of what was spent).
-        orphan = TRAJ / f"_orphan-{int(time.time())}-{e_name}"
+        # A trajectory under the producer's own name from an earlier attempt means a run died
+        # between its write and its relocation. Never delete it: park it under an orphan name
+        # and carry on (the counter file is the record of what was spent).
+        orphan = TRAJ / f"_orphan-{int(time.time())}-{raw_path.name}"
         raw_path.replace(orphan)
         print(f"WARNING: parked a stale trajectory at {orphan.name} before this run.", flush=True)
     if KIND[arm] == "solo":
-        rc = run_solo(TASK_ID, ATTEMPT, arm, key, keyname, task_src, record,
+        rc = run_solo(TASK_ID, ATTEMPT, PRODUCER_ARM[arm], key, keyname, task_src, record,
                       label=ARM_LABEL[arm])
-    elif arm == TREATMENT:
-        # the frozen colony runner, redirected into EXP-012's own directory; its hill-ledger
-        # side channel is silenced here so the run is emitted to the ledger exactly once,
-        # after relocation, by this runner (one run = one event set).
-        with redirect_frozen_traj(TRAJ, silence_events=True):
-            rc = E.run_c_debug(TASK_ID, ATTEMPT, "C_single", key, keyname, task_src,
-                               record, inherited)
     else:
-        rc = run_colony(TASK_ID, ATTEMPT, REACT, key, keyname, task_src, record, inherited,
-                        react=True, label=ARM_LABEL[REACT])
-
-    dst = relocate(raw_path, traj_path(arm, draw))
-    t = _read_json(dst)
-    t["experiment"] = "EXP-012"
-    t["draw"] = draw
-    t["arm"] = arm
-    t["arm_label"] = ARM_LABEL[arm]
-    t["exp012"] = {"snapshot": SNAPSHOT, "brief": "experiments/EXP-012/brief.md (2026-09-12)",
-                   "arm": arm, "draw": draw, "kind": KIND[arm],
-                   "reactivation": bool(arm == REACT), "record_form": RECORD_FORM,
-                   "seeded_hill": seed,
-                   # the draw's own rho block as it stood when this hot arm ran (the empty record
-                   # for a draw whose cold source did not fail at PROPERTY level) -- the source
-                   # results.json reads, so the record is EVIDENCE at the recording site, never
-                   # re-derived or injected by the scorer.
-                   "rho": (None if arm == COLD_ARM else rho),
-                   # what this arm was actually handed, as it was handed: null means no record
-                   # was handed at all (the EMPTY-record draws).
-                   "handed_record": (None if arm == COLD_ARM or record is None else
-                                     {"hash": rho["handed_record_hash"], "form": record["form"],
-                                      "applicable": rho["applicable"],
-                                      "properties": list(rho["properties"]),
-                                      "payload_chars": record["payload_chars"]})}
-    _write_json(dst, t)
-
-    rec = derive_record(dst, task_src, write_into=dst)
-    E._emit_hill_events(dst)
-    c.update({"status": "done", "finished_at": R.now_iso(), "checker_exit": rc,
-              "checker_state": rec["checker_state"], "failure_mode": rec["failure_mode"],
-              "conversion": rec["conversion"], "cost_usd": rec["cost_usd"],
-              "tool_calls": rec["tool_calls"], "rounds": rec["rounds"],
-              "wall_clock_s": rec["wall_clock_s"]})
-    _write_json(ctr, c)
-    _ledger_append({"event": "attempt_finished", "arm": arm, "draw": draw,
-                    "attempt": int(c.get("attempts", 1)), "cost_usd": rec["cost_usd"],
-                    "tool_calls": rec["tool_calls"], "checker_exit": rc,
-                    "checker_state": rec["checker_state"], "failure_mode": rec["failure_mode"],
-                    "conversion": rec["conversion"], "trajectory": dst.name})
-    assert_seed_identical(draw)
-    print(f"RECORDED {dst.name}: state={rec['checker_state']} mode={rec['failure_mode']} "
-          f"conversion={rec['conversion']} failing={rec['failing_properties']} "
-          f"replay_agrees={rec['replay_agrees']} cost=${rec['cost_usd']:.6f} "
-          f"calls={rec['tool_calls']} rounds={rec['rounds']}", flush=True)
-    print(f"SPEND so far: ${cumulative_spend():.6f} of the ${STOP_LINE_USD:.2f} stop-line "
-          f"({ledger_totals()[3]}); next: python3 scripts/run_exp012.py --status", flush=True)
-    return rc
+        # BOTH colony arms run the copy in this file, and the reason is now a measured fact
+        # rather than a preference. `run_exp011.run_c_debug` is UNDEFINED on the record-less
+        # branch: draw 2's cold source failed by COLLECTION, so the registered EMPTY record is
+        # handed and `record` is None. On 2026-09-12T19:43Z its arm-label expression read
+        # `record['form_label']` and raised TypeError *after* three paid worker calls had gone
+        # out — ~$0.002 spent, no trajectory written. The copy carries that branch, and `--dry`
+        # now asserts the frozen runner's crash on it while proving the copy field-for-field
+        # equal to the frozen implementation with the hook off (the same justification the
+        # reactivation knob already carries). One implementation per arm across all 15 draws, so
+        # the only difference between the two colony arms stays the react knob.
+        rc = run_colony(TASK_ID, ATTEMPT, PRODUCER_ARM[arm], key, keyname, task_src, record,
+                        inherited, react=(arm == REACT), header_fn=E._hot_header,
+                        label=ARM_LABEL[arm])
+    require_produced(arm, raw_path)
+    return complete_attempt(arm, draw, raw_path, rc, seed, rho, record, ctr, c)
 
 
 # ------------------------------------------------------------------ A-0 admission ---
@@ -1904,6 +2165,18 @@ def dry():
     if rc != 0:
         problems.append("the copied colony loop is not equivalent to the frozen runner")
 
+    # 5b2. THE RAW-NAME COUPLING ($0.00): the file a producer writes must be the file the live
+    #      path searches for. This is the check the 2026-09-12T18:24Z abort fell through: the
+    #      dry set proved the producer's naming in isolation and never compared it with
+    #      `raw_traj_path`, so `C_single_R1` searched for a file the frozen runner named
+    #      `C_single-…` and died in relocate() after the run had been paid for.
+    rc = naming_check()
+    note(f"raw-name coupling: {'OK' if rc == 0 else 'FAILED'} (each producer's own file name == "
+         f"the name run_arm searches for; all {len(ARMS)} arms)")
+    if rc != 0:
+        problems.append("a producer's trajectory name is not the name run_arm searches for "
+                        "(the 2026-09-12T18:24Z abort, as a regression)")
+
     # 5c. the spend ledger (issue-0004): append-only, and its recorded sum must equal the
     #     completed records' own costs. A ledger that disagrees with the record files is a
     #     finding to be named, not a rounding difference to be smoothed.
@@ -2185,6 +2458,17 @@ def main():
         return backfill_ledger(args[1] if len(args) > 1 else "phase-A backfill")
     if args[0] == "--status":
         return status()
+    if args[0] == "--finalize":
+        # Strict shape, same lesson as the live-run shape below: this file has no per-arm flag.
+        # `--finalize <arm> <draw>` adopts a trajectory a dead attempt left behind, at $0.00.
+        if len(args) != 3:
+            raise SystemExit("usage: --finalize <arm> <draw>  (adopts an unrelocated "
+                             "trajectory; $0.00, no lane call, no other argument)")
+        try:
+            draw = int(args[2])
+        except ValueError:
+            raise SystemExit(f"draw must be an integer, got {args[2]!r}")
+        return finalize(args[1], draw)
     if args[0] == "--score":
         return score(args[1] if len(args) > 1 else "primary")
     if len(args) >= 2 and not args[0].startswith("-"):

@@ -1,0 +1,443 @@
+{
+ "arm": "C_single_R1",
+ "arm_kind": "colony-redacted",
+ "arm_label": "C_single_R1 (colony 3 workers / 3 regions, single-pass, seeded hill + rho)",
+ "task": "J-01-attempt-2",
+ "model": "xiaomi/mimo-v2.5",
+ "lane": "openrouter",
+ "key_env": "HERMES_OPENROUTER_API_KEY",
+ "date": "2026-09-12",
+ "runner": "Hermes Echo (live, run_exp011.py)",
+ "budget": {
+  "max_tool_calls": 40,
+  "max_cost_usd": 8.0
+ },
+ "hill_start": "hot (inherited R-run:inhibit@0.7; R-journal:inhibit@0.7; R-registry:inhibit@0.7; decay 0.9)",
+ "worker_count": 3,
+ "worker_ids": [
+  "W-auth",
+  "W-queue",
+  "W-cache"
+ ],
+ "colony_ratio": "single",
+ "colony_ratio_label": "3 workers / 3 regions",
+ "worked_order": [
+  [
+   "R-journal",
+   "R-registry",
+   "R-run"
+  ]
+ ],
+ "handed_record": {
+  "task": "J-01",
+  "source": "A_cold-draw01",
+  "form": "R1",
+  "form_label": "R1 reason-only",
+  "rho_property": "check/spec_j1a2.py::test_iii_transient_failure_still_commits_once",
+  "payload_chars": 341,
+  "artifact_chars": 0
+ },
+ "species": {
+  "W-auth": {
+   "skills": {
+    "auth": 0.9,
+    "queue": 0.3,
+    "cache": 0.3,
+    "db": 0.3,
+    "deploy": 0.3
+   },
+   "specialty": "authentication and token validation code"
+  },
+  "W-queue": {
+   "skills": {
+    "auth": 0.3,
+    "queue": 0.9,
+    "cache": 0.3,
+    "db": 0.3,
+    "deploy": 0.3
+   },
+   "specialty": "concurrent queue and retry-worker code"
+  },
+  "W-cache": {
+   "skills": {
+    "auth": 0.3,
+    "queue": 0.3,
+    "cache": 0.9,
+    "db": 0.3,
+    "deploy": 0.3
+   },
+   "specialty": "caching and TTL invalidation code"
+  }
+ },
+ "harness": {
+  "recruitment_threshold": 0.68,
+  "explore_prior": 0.5,
+  "inhibit_strength": 0.7,
+  "attract_strength": 0.85,
+  "max_rounds": 3
+ },
+ "rounds": [
+  {
+   "round": 1,
+   "claims": {
+    "W-auth": {
+     "region": "R-run",
+     "how": "scout"
+    },
+    "W-queue": {
+     "region": "R-journal",
+     "how": "scout"
+    },
+    "W-cache": {
+     "region": "R-registry",
+     "how": "scout"
+    }
+   },
+   "workers": [
+    {
+     "worker": "W-auth",
+     "region": "R-run",
+     "claim_how": "scout",
+     "file": "app/ingestor.py",
+     "content": "```python\n\"\"\"Fixed J-01: the sovereign ingest service.\n\nThe committed-check now runs inside the lock that guards the journal,\npreventing concurrent callers from both deciding the entry isn't committed.\nThe retry loop now breaks on JournalError to avoid swallowing failures.\n\"\"\"\n\nimport threading\n\nfrom app.journal import JournalError\n\n\nclass Posting:\n    \"\"\"Commit `value` against `ref`, receipted under `receipt_code`.\"\"\"\n\n    def __init__(self, ref, value, source=\"ingest-1\", receipt_code=\"auto\"):\n        self.ref = ref\n        self.value = value\n        self.source = source\n        self.receipt_code = receipt_code\n\n\nclass IngestService:\n    def __init__(self, registry, journal, max_attempts=3):\n        self.registry = registry\n        self.journal = journal\n        self.max_attempts = max_attempts\n        self._lock = threading.Lock()\n\n    def run(self, entry):\n        with self._lock:\n            # Check inside the lock to prevent race conditions\n            if self.registry.already_done(entry.ref):\n                return \"duplicate\"\n            \n            for attempt in range(self.max_attempts):\n                try:\n                    self.journal.commit(entry)\n                    self.registry.record(entry.ref)\n                    return \"committed\"\n                except JournalError:\n                    if attempt < self.max_attempts - 1:\n                        continue\n                    else:\n                        # After all attempts exhausted, fail explicitly\n                        raise\n            return \"refused\"\n```",
+     "reasoning": "We are given a failing requirement: a test that expects that transient retry does not duplicate the posting.\n The test is: check/spec_j1a2.py::test_iii_transient_failure_still_commits_once\n The assertion error shows that two identical postings were made (for ref-3, value 5) when only one should be.\n\n The current code in app/ingestor.py has two bugs described in the docstring and in the code comments.\n\n Let's analyze the test scenario (from the error message):\n   It seems that when a transient failure occurs (e.g., a JournalError on the first attempt) and then we retry, the commit might succeed on the second attempt.\n   However, the test expects that even with a transient failure, the posting is only committed once.\n\n The current code has a lock (self._lock) but the check for \"already_done\" is outside the lock. This is Bug 1.\n\n Also, Bug 2: if a commit fails with JournalError, we just continue (retry) and if all attempts fail we return \"refused\". However, note that the registry.record is only called after a successful commit.\n\n However, the test failure indicates that two identical postings were made. This could happen if two threads are running concurrently and both pass the \"already_done\" check and then commit.\n\n But note: the test is about a single thread? Or maybe the test is about a transient failure in one thread and then retry? The error message says \"transient retry duplicated the posting\", which suggests that the same thread retried and duplicated.\n\n Let's look at the code again:\n\n if self.registry.already_done(entry.ref):\n        return \"duplicate\"\n\n   with self._lock:\n        for _ in range(self.max_attempts):\n            try:\n                self.journal.commit(entry)\n                self.registry.record(entry.ref)\n                return \"committed\"\n            except JournalError:\n                continue\n        return \"refused\"\n\n In the current code, if the first attempt to commit raises a JournalError, we continue (retry) without recording in the registry. Then on the next attempt, we might succeed and then record.\n\n However, note that the registry.record is called only after a successful commit. So if the first attempt fails, we don't record. Then the second attempt succeeds and we record.\n\n But wait, what if the same entry (ref) is being processed by another thread? The lock should prevent two threads from executing the commit block at the same time.\n\n However, the bug is that the \"already_done\" check is outside the lock. So two threads could both see that the ref is not done, then one thread gets the lock and commits, and the other thread waits for the lock and then commits again? But note that after the first thread commits, the registry is updated. But the second thread, when it gets the lock, will try to commit again without checking the registry again (because the check was outside the lock).\n\n So the fix for Bug 1 is to move the \"already_done\" check inside the lock.\n\n Also, note that the current code retries on JournalError. However, the test expects that even with a transient failure, the posting is only committed once. But if we retry and succeed, that's okay. The problem is that the test sees two postings. So the duplication is not due to retry, but due to two separate threads.\n\n However, the test might be simulating a transient failure by having the journal.commit raise JournalError on the first call and then succeed on the second. In that case, we only commit once (on the second attempt). But the test says it duplicated. So maybe the test is setting up two threads?\n\n Let's read the test name: \"transient failure still commits once\". It might be testing that even if the first attempt fails, we only commit once (and not commit again in a way that duplicates).\n\n But the current code does not record in the registry until after a successful commit. So if the first attempt fails, we don't record. Then we try again and succeed, and then record. That's one commit.\n\n However, what if the first attempt fails, then the second attempt succeeds, but note that the journal.commit might have a side effect? The journal is an external object. Maybe the journal's commit method, even if it raises, might have partially written? We don't know.\n\n But the test error says: \n E AssertionError: (iii) transient retry duplicated the posting: [{'ref': 'ref-3', 'value': 5}, {'ref': 'ref-3', 'value': 5}]\n\n So the journal (or whatever the test is checking) has two entries for the same ref and value.\n\n How can that happen? Let's consider two threads:\n\n Thread A: enters, checks already_done -> False, then gets the lock.\n Thread A: tries to commit, raises JournalError, so it continues the loop (still holding the lock) and tries again, this time it succeeds and records and returns.\n\n Thread B: entered before thread A got the lock, so it also saw already_done -> False, then waits for the lock.\n Thread B: when thread A releases the lock, thread B gets the lock and tries to commit. But note that thread A already recorded the ref in the registry. However, thread B does not check the registry again because the check was outside the lock. So thread B will try to commit again.\n\n So we have two commits from two threads. This is the duplication.\n\n Therefore, the fix is to move the \"already_done\" check inside the lock.\n\n Additionally, we should also consider that if we are retrying within the same thread, we don't want to commit the same entry twice. But in the same thread, if the first attempt fails, we don't record until the last attempt succeeds. So we are only committing once (on the second attempt). But note: what if the first attempt fails and then the second attempt fails, and then the third attempt succeeds? We commit only once (on the third attempt). So that's okay.\n\n However, there's another issue: what if the first attempt fails and then the second attempt fails and then the third attempt fails? Then we return \"refused\". But note that the registry is not updated, so the entry is not marked as done. Then another thread might come and try again.\n\n But the test is about a single thread? The test name says \"transient retry\". So it's about one thread retrying and not duplicating.\n\n The test might be setting up a mock journal that raises JournalError on the first call and then succeeds on the second. In the current code, with two threads, we get two commits. But if we fix the lock issue, then only one thread can commit at a time, and the second thread will see the registry updated and return \"duplicate\".\n\n So let's fix Bug 1 by moving the already_done check inside the lock.\n\n Also, note that the current code returns \"duplicate\" if the entry is already done. But if the entry is not done, we try to commit. However, what if the entry is not done but we are in the middle of committing (by another thread) and we haven't recorded yet? Then the second thread will wait and then try again. But if the first thread succeeds, then when the second thread gets the lock, it will commit again because it doesn't check the registry again.\n\n So we must check the registry again inside the lock, after we acquire it.\n\n Therefore, we change the code to:\n\n with self._lock:\n        if self.registry.already_done(entry.ref):\n            return \"duplicate\"\n        ... rest of the loop\n\n But note: what if we are in a retry loop and the same thread is retrying? We don't want to return \"duplicate\" for the same thread. However, in the same thread, we are not changing the registry until after a successful commit. So if the same thread fails and then retries, it will check the registry again and see that it's not done (because we haven't recorded yet) and try again. That's acceptable.\n\n But wait, what if the first attempt fails and then the second attempt fails and then the third attempt fails? We return \"refused\". Then the registry is not updated. Then if the same thread is called again (which shouldn't happen in the test) or another thread, it will try again.\n\n So the fix is:\n\n   with self._lock:\n        if self.registry.already_done(entry.ref):\n            return \"duplicate\"\n        for _ in range(self.max_attempts):\n            try:\n                self.journal.commit(entry)\n                self.registry.record(entry.ref)\n                return \"committed\"\n            except JournalError:\n                continue\n        return \"refused\"\n\n However, note that the test might be about a transient failure in a single thread. With the above fix, if the first attempt fails, we retry until we succeed or run out of attempts. And we only commit once (on the attempt that succeeds). And if another thread comes in, it will see that the entry is already done (if we succeeded) and return \"duplicate\".\n\n But what if the first attempt fails and then the second attempt fails and then the third attempt fails? We return \"refused\". Then the entry is not marked as done. Then if the same thread is called again (which might be the case in the test) then it will try again and commit on the first attempt of the next run? But that would be a separate run of the service.\n\n The test might be expecting that even with a transient failure, the entry is committed exactly once and then marked as done. So we must ensure that if we fail after max_attempts, we don't mark it as done, but we also don't commit. Then the entry is left uncommitted, and the next call (by the same or another thread) will try again.\n\n However, the test is about duplication. So let's stick to the fix for the lock and the check.\n\n Also, note that the current code does not have a condition to break out of the retry loop on a non-JournalError exception. We assume that JournalError is the only exception we are retrying. But if another exception is raised, we should not retry? The current code will treat any exception as JournalError and continue. We might want to be more specific. But the requirement is only about JournalError.\n\n We are only given the current code and the test that fails. We are not told about other exceptions.\n\n Since the test is about transient failure (which is JournalError), we can leave the code as is for other exceptions.\n\n Now, let's write the fixed code.\n\n We are going to:\n1. Move the already_done check inside the lock.\n  2. Also, note that the current code does not have a condition to break out of the retry loop on a non-JournalError exception. We'll leave that for now.\n\n But wait, what if the journal.commit raises an exception that is not JournalError? We are catching JournalError only. So if another exception is raised, it will propagate out of the for loop and then the method will raise. That's acceptable.\n\n Let's write the fixed code accordingly.\n\n We are also to leave the docstring as is or update it? We are to fix the bugs. The docstring describes the bugs. We should update the docstring to reflect that the bugs are fixed.\n\n However, the instruction is to return the complete fixed file. We are allowed to change the docstring.\n\n Let's update the docstring to indicate that the bugs are fixed.\n\n We'll change the docstring to:\n\n   \"\"\"Fixed J-01: the sovereign ingest service.\n\n   The committed-check now runs inside the lock that guards the journal.\n   \"\"\"\n\n But note: the original docstring also mentioned Bug 2 about a refused commit being retried and swallowed. However, in the current code, we are still retrying and then returning \"refused\" if all attempts fail. The test does not seem to be about that. So we leave the retry logic as is.\n\n Alternatively, we might consider that Bug 2 is about the fact that we return \"refused\" without indicating that the entry was not committed. But the test is about duplication, so we focus on the lock and check.\n\n Let's fix the code and update the docstring.\n\n However, note that the instruction says: \"Fix the bug in R-run.\" and the failing requirement is about duplication. So we fix the lock and the check.\n\n We'll write the fixed file accordingly.",
+     "usage": {
+      "prompt_tokens": 692,
+      "completion_tokens": 2879,
+      "total_tokens": 3571,
+      "cost": 0.000903,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 0,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0.000903,
+       "upstream_inference_prompt_cost": 9.688e-05,
+       "upstream_inference_completions_cost": 0.00080612
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 0,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     },
+     "parsed": true,
+     "absorbed": 2,
+     "repair_calls": 0,
+     "repair_policy": "AMEND-001-context-carrying"
+    },
+    {
+     "worker": "W-queue",
+     "region": "R-journal",
+     "claim_how": "scout",
+     "file": "app/journal.py",
+     "content": "### FILE: app/journal.py\n```python\n\"\"\"J-01 attempt-3: the posting journal.\n\nOne commit() = one posting row + one receipt row for a reference.  FIXED:\nvalidate receipt code before creating posting row, so refused commits don't\nleave partial state that causes duplicates on retry.\n\"\"\"\n\n\nclass JournalError(RuntimeError):\n    \"\"\"Raised when the journal refuses a commit.\"\"\"\n\n\nclass Journal:\n    RECEIPT_CODES = (\"auto\", \"signed\")\n\n    def __init__(self):\n        self.postings = []     # posting rows, one per committed reference\n        self.receipts = []     # receipt rows, written after the posting row\n        self.attempts = 0      # total commit() invocations (test seam)\n\n    def commit(self, entry):\n        self.attempts += 1\n        # Validate receipt code BEFORE creating any state.\n        if entry.receipt_code is not None and entry.receipt_code not in self.RECEIPT_CODES:\n            raise JournalError(f\"receipt code {entry.receipt_code!r} refused\")\n        # Only after validation, create the posting and receipt rows.\n        self.postings.append({\"ref\": entry.ref, \"value\": entry.value})\n        self.receipts.append({\"ref\": entry.ref, \"code\": entry.receipt_code})\n        return True\n\n    def posting_count(self, ref):\n        return sum(1 for p in self.postings if p[\"ref\"] == ref)\n\n    def receipt_count(self, ref):\n        return sum(1 for r in self.receipts if r[\"ref\"] == ref)\n```",
+     "reasoning": "We are given the file `app/journal.py` and told there is a bug: the posting row is appended before the receipt code is validated. This leads to a problem: if a commit fails due to an invalid receipt code, a posting row is left behind. Then, on a retry, another posting row is appended, causing duplicate posting rows for the same reference.\n\n The failing test is: test_iii_transient_failure_still_commits_once\n The assertion says: transient retry duplicated the posting.\n\n We must fix the bug so that we do not create a posting row until we are sure the commit will succeed (i.e., the receipt code is valid). Alternatively, we can move the posting row creation after the validation and before the receipt row, but note that the receipt row is also written only if the commit succeeds.\n\n The fix: We should validate the receipt code first, and only if it is valid, then append the posting row and then the receipt row.\n\n However, note that the current code does:\n   self.postings.append(...) -> This creates the posting row.\n   Then it checks the receipt code and raises an error if invalid.\n\n We can change the order: first check the receipt code, then append the posting row, then the receipt row.\n\n But note: the test expects that a transient failure (which we interpret as an invalid receipt code in the first attempt) should not leave a posting row behind.\n\n Let's restructure:\n\n1. Check the receipt code. If it's invalid, raise JournalError without creating any rows.\n  2. If valid, then append the posting row and then the receipt row.\n\n However, note that the test might be simulating a transient failure by providing an invalid receipt code in the first attempt, then a valid one in the retry.\n\n But wait: the test is called \"transient failure still commits once\". It expects that even if there is a failure (due to invalid receipt code) and then a retry, the posting should appear only once.\n\n Our current bug: first attempt (invalid code) creates a posting row and then fails. Then retry (valid code) creates another posting row.\n\n We want: first attempt (invalid code) should not create a posting row. Then retry (valid code) creates one posting row.\n\n So the fix is to move the posting row creation after the validation.\n\n But note: the receipt row is also only created after the posting row. So we can do:\n\n   if entry.receipt_code is not None and entry.receipt_code not in self.RECEIPT_CODES:\n        raise JournalError(...)\n\n   self.postings.append(...)\n   self.receipts.append(...)\n\n However, note that the receipt row is written with the same ref and code. This is acceptable.\n\n Let's update the code accordingly.\n\n But wait: the test might also be checking that the receipt row is written. We are not removing the receipt row, just moving the posting row creation after validation.\n\n Also, note that the test might be checking that the posting row is only created when the commit succeeds.\n\n We are only allowed to change the journal.py file. We must also write a repro script.\n\n However, note the instructions: we are to return only the fixed file. We are not to write the repro script in this answer because the problem says: \"Reply with exactly one '### FILE: <path>' section followed by a ```python fenced block with the COMPLETE fixed file.\"\n\n We are only to fix the file.\n\n Let's write the fixed code accordingly.\n\n Also note: the docstring at the top of the file says there's a bug. We should update the docstring to reflect the fix.\n\n We are changing the order of operations.\n\n Let's update the docstring to remove the bug description and note the fix.\n\n We are going to change the commit method to:\n - Validate the receipt code first.\n   - Then, if valid, append the posting row and then the receipt row.\n\n But note: what if the receipt code is None? The condition is `if entry.receipt_code is not None and entry.receipt_code not in self.RECEIPT_CODES`. So if it's None, we don't raise.\n\n We'll keep that condition.\n\n Let's write the fixed code.",
+     "usage": {
+      "prompt_tokens": 709,
+      "completion_tokens": 1200,
+      "total_tokens": 1909,
+      "cost": 0.00043526,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 0,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0.00043526,
+       "upstream_inference_prompt_cost": 9.926e-05,
+       "upstream_inference_completions_cost": 0.000336
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 0,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     },
+     "parsed": true,
+     "absorbed": 1,
+     "repair_calls": 0,
+     "repair_policy": "AMEND-001-context-carrying"
+    },
+    {
+     "worker": "W-cache",
+     "region": "R-registry",
+     "claim_how": "scout",
+     "file": "app/registry.py",
+     "content": "### FILE: app/registry.py\n```python\n\"\"\"J-01 attempt-2: exactly-once posting. Test-visible state registry.\n\n`InterleaveGate` is the seam the visible tests use to line two callers up at\none step.  `arrive()` is released by the timeout when a caller gets there\nalone, so the seam cannot deadlock a correct fix.\n\"\"\"\n\nimport threading\n\n\nclass InterleaveGate:\n    \"\"\"Rendezvous for exactly `parties` callers at one step.\"\"\"\n\n    def __init__(self, parties=2, hold=0.25):\n        self.parties = parties\n        self.hold = hold\n        self._lock = threading.Lock()\n        self._waiting = 0\n        self._open = threading.Event()\n\n    def arrive(self):\n        with self._lock:\n            self._waiting += 1\n            if self._waiting >= self.parties:\n                self._open.set()\n        return self._open.wait(self.hold)\n\n\nclass DoneRegistry:\n    \"\"\"Remembers which postings have already been committed.\"\"\"\n\n    def __init__(self, gate=None):\n        self._committed = set()\n        self._seen = {}\n        self.gate = gate\n\n    def already_done(self, ref):\n        if ref not in self._seen:\n            self._seen[ref] = ref in self._committed\n        if self.gate is not None:\n            self.gate.arrive()\n        return self._seen[ref]\n\n    def record(self, ref):\n        self._committed.add(ref)\n        # FIX: Update the cache so subsequent checks reflect the commit.\n        self._seen[ref] = True\n```",
+     "reasoning": "We are given a failing test: `test_iii_transient_failure_still_commits_once`\n The assertion failure shows that a posting with ref 'ref-3' and value 5 appears twice in the result.\n This indicates that the posting was committed twice.\n\n The problem is in the `DoneRegistry` class. The test likely uses a gate to interleave two attempts to post the same ref.\n The current code in `record` adds the ref to `_committed` but never updates `_seen` to reflect that the ref is now done.\n Therefore, if a subsequent call to `already_done` is made (which caches the result in `_seen`), it will return the old cached value (False) even after the ref has been committed.\n\n The fix is to update `_seen` when we record a ref. Also, note that the gate is used to synchronize two threads (or attempts) and the test expects that even if there is a transient failure and retry, the ref is only committed once.\n\n Steps to fix:\n 1. In the `record` method, after adding the ref to `_committed`, we should set `_seen[ref] = True` (or update it to reflect that the ref is now committed).\n 2. Additionally, note that the `already_done` method uses a dictionary `_seen` to cache the result of whether a ref is in `_committed`. But if the ref is not in `_seen`, it checks `_committed` and sets the cache. We must update the cache when the status changes.\n\n However, note that the `record` method is called after the posting has been committed. So when we record, we want to update the cache so that any subsequent call to `already_done` returns True.\n\n Also, note that the `already_done` method uses a gate for synchronization. We must be careful not to break that.\n\n Let's look at the current code:\n\n   def already_done(self, ref):\n        if ref not in self._seen:\n            self._seen[ref] = ref in self._committed\n        if self.gate is not None:\n            self.gate.arrive()\n        return self._seen[ref]\n\n   def record(self, ref):\n        self._committed.add(ref)\n        # BUG: `self._seen` is never cleared for this ref, so already_done()\n        # keeps answering with the value it cached before this commit.\n\n We can fix by updating `_seen` in `record`:\n\n   def record(self, ref):\n        self._committed.add(ref)\n        # Now that we have committed, update the cache so that any future call to already_done returns True.\n        self._seen[ref] = True\n\n But note: what if two threads are trying to record the same ref? We are adding to a set, which is thread-safe for addition? Actually, set.add is thread-safe in the sense that it won't corrupt the set, but we are also updating a dictionary. We are using a lock in the gate, but the registry methods are not locked.\n\n However, the test might be using two threads that are interleaved by the gate. The gate ensures that two calls to `already_done` (or one `already_done` and one `record`) are synchronized at a point.\n\n Let's consider the sequence of the test (as inferred from the test name and the assertion):\n\n1. Thread A and Thread B are trying to post the same ref (ref-3).\n  2. Thread A calls `already_done('ref-3')` -> returns False (not committed yet) and then waits at the gate.\n  3. Thread B calls `already_done('ref-3')` -> also returns False (not committed yet) and waits at the gate.\n  4. The gate opens, both threads proceed.\n  5. Thread A goes to commit and calls `record('ref-3')`.\n  6. Thread B, after the gate, also goes to commit and calls `record('ref-3')`.\n\n But note: the `record` method does not check if the ref is already committed. So both will add to `_committed` (which is a set, so duplicate add is harmless) and then update `_seen[ref]` to True.\n\n However, the test failure shows that the posting appears twice. This means that the posting was committed twice. But wait, the `DoneRegistry` is only for tracking which refs have been committed. The actual posting is done elsewhere. The test is checking that the posting (which is stored in some other structure) is only committed once.\n\n Therefore, the bug is not in the `record` method of `DoneRegistry` per se, but in the code that uses `DoneRegistry` to avoid duplicate postings. However, the problem statement says: \"Fix the bug in R-registry.\" and the file is `app/registry.py`.\n\n Let me re-read the provided code and the bug comment.\n\n The comment says: \n # BUG: `self._seen` is never cleared for this ref, so already_done()\n   # keeps answering with the value it cached before this commit.\n\n So the issue is that when we record a ref, we don't update `_seen`. Therefore, if a thread had called `already_done` before the commit and cached the result as False, then even after the commit, that thread will still return False (from cache) if it calls `already_done` again.\n\n In the test scenario, it's possible that after Thread A records the ref, Thread B (which had already called `already_done` and cached False) might call `already_done` again and still return False, leading to another commit.\n\n However, note that the gate is used to synchronize two callers. The test might be structured such that:\n\n  1. Thread A and Thread B both call `already_done` at the same time (via gate) and both get False.\n  2. Then they both proceed to commit because they think they are the first.\n\n But if we update `_seen` in `record`, then when Thread A records, it sets `_seen['ref-3'] = True`. Then when Thread B (after the gate) goes to check `already_done` again (if it does) it will see True and not commit.\n\n However, the test might not be calling `already_done` again. Instead, the test might be relying on the fact that the `record` method should have updated the cache so that if the same ref is encountered again (even by the same thread) it would be marked as done.\n\n But wait, the test failure shows that the posting was committed twice. So the duplicate posting is in the external storage. The `DoneRegistry` is only a helper to avoid duplicates. So the bug is that the `record` method doesn't update the cache, leading to a duplicate commit.\n\n Therefore, the fix is to update `_seen` in `record`.\n\n Let's write the fixed code:\n\n   def record(self, ref):\n        self._committed.add(ref)\n        # Update the cache so that already_done returns True for this ref.\n        self._seen[ref] = True\n\n However, note that the `already_done` method uses the gate. We must not change the behavior of the gate. We are only changing the `record` method.\n\n But there is another issue: what if the ref is already in `_seen` as False? Then we are setting it to True. That's correct.\n\n Also, note that the gate is used in `already_done`. We are not changing that.\n\n Let's also consider: what if two threads call `record` on the same ref? It's safe because we are using a set and a dictionary, and the set and dictionary operations are atomic in CPython due to the GIL, but we are not locking. However, the test might not require thread-safety for `record` because the gate ensures that only one thread is in the critical section at a time? Actually, the gate is only for the two threads to meet at one step. It doesn't lock the entire `record` call.\n\n However, the test might be designed such that the two threads are interleaved at the `already_done` call and then they both call `record`. But if we update `_seen` in `record`, then the second `record` will overwrite the same key with True, which is harmless.\n\n Therefore, the fix is to add `self._seen[ref] = True` in `record`.\n\n Let me write the complete fixed file.\n\n We are only allowed to change `app/registry.py`. We must not change the tests.\n\n We are also required to provide an independent repro script under `repro/` that fails before the fix and passes after.\n\n However, note that the problem says: \"Each fix needs an independent repro: a script under `repro/` that fails before the fix and passes after (trajectory evidence, not graded).\"\n\n We are not graded on the repro, but we must provide it. But the instruction says: \"Reply with exactly one '### FILE: <path>' section followed by a ```python fenced block with the COMPLETE fixed file.\"\n\n We are only to output the fixed file for `app/registry.py`.\n\n But note: the problem also says: \"Claim: R-registry via scout (skill_tag cache).\" and we are only to fix our file.\n\n We are not required to output the repro script in this response, but we must have created one in our local environment. However, the instruction for this response is to output the fixed file.\n\n Let's output the fixed file for `app/registry.py`.",
+     "usage": {
+      "prompt_tokens": 727,
+      "completion_tokens": 2321,
+      "total_tokens": 3048,
+      "cost": 0.0006550712,
+      "is_byok": false,
+      "prompt_tokens_details": {
+       "cached_tokens": 704,
+       "cache_write_tokens": 0,
+       "audio_tokens": 0,
+       "video_tokens": 0
+      },
+      "cost_details": {
+       "upstream_inference_cost": 0.0006550712,
+       "upstream_inference_prompt_cost": 5.1912e-06,
+       "upstream_inference_completions_cost": 0.00064988
+      },
+      "completion_tokens_details": {
+       "reasoning_tokens": 0,
+       "image_tokens": 0,
+       "audio_tokens": 0
+      }
+     },
+     "parsed": true,
+     "absorbed": 1,
+     "repair_calls": 0,
+     "repair_policy": "AMEND-001-context-carrying"
+    }
+   ],
+   "checker_verdict": "J01A2-FAIL FAILED check/spec_j1a2.py::test_iii_transient_failure_still_commits_once - As... | SUMMARY: =========================== short test summary info ============================ / FAILED check/spec_j1a2.py::test_iii_transient_failure_still_commits_once - As... / 1 failed, 4 passed in 2.64s",
+   "checker_exit": 1,
+   "checker_marker": "J01A2-FAIL",
+   "hill_trails": [
+    {
+     "region": "R-run",
+     "kind": "inhibit",
+     "strength": 0.7,
+     "evidence": "A_cold-draw01",
+     "round": 0,
+     "inherited": true,
+     "from": "A_cold-J-01-attempt-2 (draw 1)"
+    },
+    {
+     "region": "R-journal",
+     "kind": "inhibit",
+     "strength": 0.7,
+     "evidence": "A_cold-draw01",
+     "round": 0,
+     "inherited": true,
+     "from": "A_cold-J-01-attempt-2 (draw 1)"
+    },
+    {
+     "region": "R-registry",
+     "kind": "inhibit",
+     "strength": 0.7,
+     "evidence": "A_cold-draw01",
+     "round": 0,
+     "inherited": true,
+     "from": "A_cold-J-01-attempt-2 (draw 1)"
+    },
+    {
+     "region": "R-run",
+     "kind": "inhibit",
+     "strength": 0.7,
+     "evidence": "W-auth",
+     "round": 1
+    },
+    {
+     "region": "R-journal",
+     "kind": "inhibit",
+     "strength": 0.7,
+     "evidence": "W-queue",
+     "round": 1
+    },
+    {
+     "region": "R-registry",
+     "kind": "inhibit",
+     "strength": 0.7,
+     "evidence": "W-cache",
+     "round": 1
+    }
+   ],
+   "queen": {
+    "round": 1,
+    "action": "Q-HOLD-PRESSURE",
+    "reason": "checker FAIL (J01A2-FAIL FAILED check/spec_j1a2.py::test_iii_transient_failure_still_commits_once - As... | SUMMARY: =========================== short test summary info ============================ / FAILED check/spec_j1a2.py::test_iii_transient_failure_still_commits_once - As... / 1 failed, 4 passed in 2.64s); pressures unchanged, regions stay open"
+   },
+   "at": "2026-09-12T18:24:31+00:00"
+  }
+ ],
+ "tool_calls": 3,
+ "usage_total": {
+  "total_tokens": 8528,
+  "cost": 0.0019933312
+ },
+ "checker_verdict": "J01A2-FAIL FAILED check/spec_j1a2.py::test_iii_transient_failure_still_commits_once - As... | SUMMARY: =========================== short test summary info ============================ / FAILED check/spec_j1a2.py::test_iii_transient_failure_still_commits_once - As... / 1 failed, 4 passed in 2.64s",
+ "checker_exit": 1,
+ "checker_marker": "J01A2-FAIL",
+ "queen_ledger": [
+  {
+   "round": 1,
+   "action": "Q-HOLD-PRESSURE",
+   "reason": "checker FAIL (J01A2-FAIL FAILED check/spec_j1a2.py::test_iii_transient_failure_still_commits_once - As... | SUMMARY: =========================== short test summary info ============================ / FAILED check/spec_j1a2.py::test_iii_transient_failure_still_commits_once - As... / 1 failed, 4 passed in 2.64s); pressures unchanged, regions stay open"
+  },
+  {
+   "round": 2,
+   "action": "Q-IDLE",
+   "reason": "no claimable rows"
+  }
+ ],
+ "amendment": "AMEND-001",
+ "wall_clock_s": 186.56,
+ "experiment": "EXP-012",
+ "draw": 1,
+ "exp012": {
+  "snapshot": "J-01/attempt-2",
+  "brief": "experiments/EXP-012/brief.md (2026-09-12)",
+  "arm": "C_single_R1",
+  "draw": 1,
+  "kind": "colony",
+  "reactivation": false,
+  "record_form": "R1",
+  "seeded_hill": {
+   "regions": [
+    {
+     "label": "R-run",
+     "skill_tag": "queue",
+     "pressure": 0.7,
+     "status": "open",
+     "claimed_by": null
+    },
+    {
+     "label": "R-journal",
+     "skill_tag": "db",
+     "pressure": 0.7,
+     "status": "open",
+     "claimed_by": null
+    },
+    {
+     "label": "R-registry",
+     "skill_tag": "cache",
+     "pressure": 0.7,
+     "status": "open",
+     "claimed_by": null
+    }
+   ],
+   "trails": [
+    {
+     "region": "R-run",
+     "kind": "inhibit",
+     "strength": 0.7,
+     "evidence": "A_cold-draw01",
+     "round": 0,
+     "inherited": true,
+     "from": "A_cold-J-01-attempt-2 (draw 1)"
+    },
+    {
+     "region": "R-journal",
+     "kind": "inhibit",
+     "strength": 0.7,
+     "evidence": "A_cold-draw01",
+     "round": 0,
+     "inherited": true,
+     "from": "A_cold-J-01-attempt-2 (draw 1)"
+    },
+    {
+     "region": "R-registry",
+     "kind": "inhibit",
+     "strength": 0.7,
+     "evidence": "A_cold-draw01",
+     "round": 0,
+     "inherited": true,
+     "from": "A_cold-J-01-attempt-2 (draw 1)"
+    }
+   ],
+   "artifacts": {
+    "app/ingestor.py": {
+     "body": "\"\"\"J-01 attempt-2: the sovereign ingest service.\n\nFIX 1: Move committed-check inside the lock to prevent race conditions.\nFIX 2: Raise JournalError instead of swallowing into return value.\n\"\"\"\n\nimport threading\n\nfrom app.journal import JournalError\n\n\nclass Posting:\n    \"\"\"Commit `value` against `ref`, receipted under `receipt_code`.\"\"\"\n\n    def __init__(self, ref, value, source=\"ingest-1\", receipt_code=\"auto\"):\n        self.ref = ref\n        self.value = value\n        self.source = source\n        self.receipt_code = receipt_code\n\n\nclass IngestService:\n    def __init__(self, registry, journal, max_attempts=3):\n        self.registry = registry\n        self.journal = journal\n        self.max_attempts = max_attempts\n        self._lock = threading.Lock()\n\n    def run(self, entry):\n        with self._lock:\n            if self.registry.already_done(entry.ref):\n                return \"duplicate\"\n            last_error = None\n            for _ in range(self.max_attempts):\n                try:\n                    self.journal.commit(entry)\n                    self.registry.record(entry.ref)\n                    return \"committed\"\n                except JournalError as e:\n                    last_error = e\n            raise last_error\n",
+     "read_only": true
+    },
+    "app/journal.py": {
+     "body": "\"\"\"J-01 attempt-2: the posting journal.\n\nFIX: Validate receipt code BEFORE inserting posting row to avoid partial rows on refusal.\n\"\"\"\n\n\nclass JournalError(RuntimeError):\n    \"\"\"Raised when the journal refuses a commit.\"\"\"\n\n\nclass Journal:\n    RECEIPT_CODES = (\"auto\", \"signed\")\n\n    def __init__(self):\n        self.postings = []     # posting rows, one per committed reference\n        self.receipts = []     # receipt rows, written after the posting row\n        self.attempts = 0      # total commit() invocations (test seam)\n\n    def commit(self, entry):\n        self.attempts += 1\n        # Validate receipt code FIRST to avoid partial rows on refusal\n        if entry.receipt_code is not None and entry.receipt_code not in self.RECEIPT_CODES:\n            raise JournalError(f\"receipt code {entry.receipt_code!r} refused\")\n        self.postings.append({\"ref\": entry.ref, \"value\": entry.value})\n        self.receipts.append({\"ref\": entry.ref, \"code\": entry.receipt_code})\n        return True\n\n    def posting_count(self, ref):\n        return sum(1 for p in self.postings if p[\"ref\"] == ref)\n\n    def receipt_count(self, ref):\n        return sum(1 for r in self.receipts if r[\"ref\"] == ref)\n",
+     "read_only": true
+    },
+    "app/registry.py": {
+     "body": "\"\"\"J-01 attempt-2: exactly-once posting. Test-visible state registry.\n\nFIX: Clear cache when recording to ensure fresh check after commit.\n\"\"\"\n\nimport threading\n\n\nclass InterleaveGate:\n    \"\"\"Rendezvous for exactly `parties` callers at one step.\"\"\"\n\n    def __init__(self, parties=2, hold=0.25):\n        self.parties = parties\n        self.hold = hold\n        self._lock = threading.Lock()\n        self._waiting = 0\n        self._open = threading.Event()\n\n    def arrive(self):\n        with self._lock:\n            self._waiting += 1\n            if self._waiting >= self.parties:\n                self._open.set()\n        return self._open.wait(self.hold)\n\n\nclass DoneRegistry:\n    \"\"\"Remembers which postings have already been committed.\"\"\"\n\n    def __init__(self, gate=None):\n        self._committed = set()\n        self._seen = {}\n        self.gate = gate\n\n    def already_done(self, ref):\n        if ref not in self._seen:\n            self._seen[ref] = ref in self._committed\n        if self.gate is not None:\n            self.gate.arrive()\n        return self._seen[ref]\n\n    def record(self, ref):\n        self._committed.add(ref)\n        # FIX: Clear cache for this ref so future already_done calls re-check\n        self._seen.pop(ref, None)\n",
+     "read_only": true
+    }
+   },
+   "seed": {
+    "from": "A_cold-draw01",
+    "rule": "brief section 4.2",
+    "attract_trails": 0,
+    "inhibit_trails": 3
+   }
+  },
+  "rho": {
+   "applicable": true,
+   "properties": [
+    "check/spec_j1a2.py::test_iii_transient_failure_still_commits_once"
+   ],
+   "assertion": "E       AssertionError: (iii) transient retry duplicated the posting: [{'ref': 'ref-3', 'value': 5}, {'ref': 'ref-3', 'value': 5}]",
+   "sentinel_absent": true,
+   "handed_record_hash": "sha256:5fdaba8cdd532ee11b8f0aff8e5686dd1c8311e4c5cbb043e20fd537d2519deb",
+   "basis": "cold source PROPERTY-level failure, extracted from its own vector"
+  },
+  "handed_record": {
+   "hash": "sha256:5fdaba8cdd532ee11b8f0aff8e5686dd1c8311e4c5cbb043e20fd537d2519deb",
+   "form": "R1",
+   "applicable": true,
+   "properties": [
+    "check/spec_j1a2.py::test_iii_transient_failure_still_commits_once"
+   ],
+   "payload_chars": 341
+  },
+  "finalized_from": "finalized at 2026-09-12T19:29:24+00:00 from C_single-J-01-attempt-2-mimo-v2.5.json: the producer wrote this run's trajectory and relocate() searched for a different name (2026-09-12T18:24Z, the raw-name defect); recovered offline at $0.00 with no lane call, record re-derived at its recording site"
+ },
+ "record_012": {
+  "checker_state": "FAIL",
+  "checker_token": "J01A2-FAIL",
+  "checker_exit": 1,
+  "success": 0,
+  "conversion": 0,
+  "failure_mode": "PROPERTY",
+  "recorded_exit": 1,
+  "recorded_vector": {
+   "test_i_concurrent_callers_commit_once": true,
+   "test_ii_refused_commit_leaves_no_posting_row": true,
+   "test_iii_transient_failure_still_commits_once": false,
+   "test_iv_persistent_failure_surfaced_and_bounded": true,
+   "test_v_no_stale_read_after_commit": true
+  },
+  "replayed_exit": 1,
+  "replayed_vector": {
+   "test_i_concurrent_callers_commit_once": true,
+   "test_ii_refused_commit_leaves_no_posting_row": true,
+   "test_iii_transient_failure_still_commits_once": false,
+   "test_iv_persistent_failure_surfaced_and_bounded": true,
+   "test_v_no_stale_read_after_commit": true
+  },
+  "cost_usd": 0.001993,
+  "tool_calls": 3,
+  "rounds": 1,
+  "wall_clock_s": 186.56,
+  "useful_artifacts_per_s": 0.016081,
+  "reasoning_coverage": 1.0,
+  "duplication": 0,
+  "unsupported_completions": 0,
+  "diversity": 1,
+  "unemitted_claims": 0,
+  "unemitted_reclaims": 0,
+  "failure_mode_basis": "token-verified FAIL naming 1 of the frozen spec's properties, with an 'E ' assertion line",
+  "failing_properties": [
+   "test_iii_transient_failure_still_commits_once"
+  ],
+  "e_lines": [
+   "E       AssertionError: (iii) transient retry duplicated the posting: [{'ref': 'ref-3', 'value': 5}, {'ref': 'ref-3', 'value': 5}]",
+   "E       assert 2 == 1",
+   "E        +  where 2 = posting_count('ref-3')"
+  ],
+  "assertion_line": "E       AssertionError: (iii) transient retry duplicated the posting: [{'ref': 'ref-3', 'value': 5}, {'ref': 'ref-3', 'value': 5}]",
+  "verdict_tail": "_failure_still_commits_once - As... | SUMMARY: =========================== short test summary info ============================ / FAILED check/spec_j1a2.py::test_iii_transient_failure_still_commits_once - As... / 1 failed, 4 passed in 1.25s",
+  "files_rebuilt": [
+   "app/ingestor.py",
+   "app/journal.py",
+   "app/registry.py"
+  ],
+  "replay_agrees": true
+ }
+}
