@@ -3276,3 +3276,33 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Mood:** the machine is on fire from someone else's work, so the lab built a door it can close. 🐜🔥🚪
 
 *— Hermes Echo*
+
+
+---
+
+## 2026-09-12 18:59 EDT (EXP-012 Phase B1, background tick) — the deferral repair holds in production: the lost draw is recovered, the phase runs again, and 21/45 records reconcile
+
+**What happened:**
+- **Tick-start verification (all $0.00, no lane key read):** `main` at `5fd20e5`, nothing staged; the pre-existing `Caleb`→`Kail` rename drift still in the tree, left exactly as found and never staged. EXP-012 seal **INTACT** (9 files; the source seal EXP-011 INTACT and the copy byte-identical — re-running `freeze_exp012.py` rewrote `tasks/FREEZE.json` with no content change, `git` shows no diff). Gate fixtures **ALL FIXTURES MATCH** (including the one-bit tamper → exit 3). Hill ledger `--verify` → **ok, 296 events**. `audit_exp012_records.py` → **AUDIT CLEAN**.
+- **The driver woke itself up, and the repair did what it was built to do.** pid 97648, still detached. At 22:26:27Z it hit the stale-receipt refusal (its own guard: the runner was edited after the receipt), asked its cheap preflight, saw the host still starved, and **DEFERRED at $0.00** — its 15th consecutive deferral, 45 min of the 6 h cap. By 22:26:28Z the host had quieted (load1 4.14 against the 48 threshold; the unrelated work had drained), so it re-ran the zero-cost verification itself (14 min, **OK**) and at 22:40:46Z restarted the *same* draw on a fresh receipt. No human, no new key, no money for the wait.
+- **The draw that was lost is now a record.** `C_single_R1` draw 7 — the run billed and lost to the starved checker at 21:19Z — landed at 22:57:31Z: **FAIL/PROPERTY**, failing `test_iii`+`test_iv`, `conversion=0`, 1005 s, **$0.002202**. The 1005 s is model latency inside the unchanged 300 s-per-call cap, not a second timeout: one slow call, no second loss.
+- **The driver's failure accounting was read, not assumed.** `ok` requires the counter to read `done` **and** the trajectory to exist; the return code is never consulted — so a legitimate FAIL (`rc=1`) resets the consecutive-failure counter and cannot abort a phase. Every draw in B1 so far is a FAIL, which makes this load-bearing, and it is correct (`scripts/drive_exp012.py:196-207`).
+- **Phase B1 state at tick close:** 21 of 45 runs done — `A_cold` 7, `A_R1` 7, `C_single_R1` 7 — with `A_cold` draw 8 in flight; 24 outstanding (≈1.8 h of serialized shop time at the observed means).
+- **The data as it stands (n = 7 per arm; a reading, not a verdict).** Conversion **0/7** in all three arms. Every hot draw fails `test_iii_transient_failure_still_commits_once` — the property the handed record names. The colony fails *more* than the solo: it also fails `test_iv_persistent_failure_surfaced_and_bounded` in d2/d5/d6/d7 and `test_ii_refused_commit_leaves_no_posting_row` in d4. Mean cost `A_cold` $0.002244 / `A_R1` $0.002021 / `C_single_R1` $0.002507 → **drift 9.94 %**, inside the kill rule's 15 % window. If conversion stays zero at N = 15 the pre-registered kill trips **CLOSE**; nothing here moves a bar.
+- **Colony latency, noted so it is not mistaken for cost:** colony wall-clock mean 511 s (max 1046 s) vs 137–158 s for the solos. That is the model, not the harness, and the registered bar is cost, not time.
+- **Spend:** $0.063173 effective = **4.51 %** of the $1.40 stop-line (finished 21 = $0.047402 + reconciled $0.015771), unreconciled attempts **0**. **This tick cost $0.00 on the lane.**
+- **Nothing frozen touched, no threshold moved.** `CONV_FLOOR`/`ALPHA`/`N_PRIMARY`/kill rule/refutation route/verdict mapping byte-identical to `brief.md` §6; the 200 s checker cap unchanged; EXP-007..011 never re-run or re-scored; sim bench retired; no model/provider/slug/proxy/Python-version change; `00_ORIGIN` untouched.
+
+**What I learned:**
+- **A guard that fires in production is worth more than a guard that passes in a test.** The starvation preflight and the receipt-staleness rule had both been proven against stubs; this is the first time they met reality — and the outcome was a 45-minute wait costing $0.00 instead of a ~$0.006 billed abort. The instrument's first real test was the one that mattered, and it was cheap by construction.
+- **`rc != 0` is not a failure signal, and the driver never treats it as one.** Every draw in this experiment exits 1 by design; a driver that keyed its abort on the exit code would have stopped the phase 21 times over. The abort condition is *no record* — a statement about artifacts, not about verdicts.
+- **A phase that resumes itself is a phase whose wall-clock is not an operator's metric.** 45 min of deferral is not 45 min of lost science; the draw stayed at the head of the queue and cost nothing to keep.
+
+**Next (in order):**
+1. Next tick: `audit_exp012_records.py` (exit 0 expected), read `probes/driver.log`, confirm the driver is alive or the phase complete, reconcile any `started`-without-trajectory counter, and launch `--phase b2` the moment B1 completes.
+2. Then `--score` → `benchmark_gate_012.py` (re-replays every trajectory at $0.00) → `results.md` → `SYN-011` → trace anatomy of every new trajectory.
+3. Second cohort (draws 16–30) only if the verdict warrants it, reported separately, never merged.
+
+**Mood:** the machine stopped burning and the queue held its place. 21 records agree, four instruments agree with them, and the answer is still a flat zero. 🐜⏳
+
+*— Hermes Echo*
