@@ -557,7 +557,122 @@ def dispatch_check():
     return 0 if not bad else 1
 
 
+def run_solo(task_id, attempt, arm, key, keyname, task_src, record, out_suffix=None,
+             runner_name=None, traj_dir=None, label=None):
+    """The solo run: `run_exp011.run_a_debug` verbatim, with its two attempt-2 label
+    expressions made total (see `solo_label`). `equivalence_check` proves the copy is
+    field-for-field the frozen function on the branch the frozen function can execute."""
+    _T0 = time.time()   # HYP-015 latency meter (wall-clock, per arm)
+    regions = E.regions_of(task_src)
+    task_md = R.redact_trap((task_src / "TASK.md").read_text())
+    files_txt = ""
+    for r in regions:
+        fname = E.file_of(r)
+        files_txt += f"\n===== {fname} =====\n{(task_src / fname).read_text()}\n"
+    prior_block = E._hot_header(record["form_label"], task_id) + record["payload_text"] \
+        if record else ""
+    system = ("You are a sovereign debugging worker. Fix ALL bugs described. "
+              "Output the COMPLETE fixed content of every file under app/ that needs "
+              "a change, each as:\n### FILE: app/<name>.py\n```python\n<full file content>\n```\n"
+              "Do not edit tests/ or check/. No explanation outside the files except "
+              "a 2-line summary after the blocks.")
+    tmp = Path(tempfile.mkdtemp(prefix=f"exp012-{arm}-{task_id}-{attempt}-"))
+    workdir = tmp / task_id
+    shutil.copytree(task_src, workdir)
+    calls, usages, contents, reasonings = 0, [], [], []
+    run_tag = f"{task_id}-{attempt}"
+
+    def attempt_once(extra=""):
+        nonlocal calls
+        user = (f"Task rules (redacted — you see no trap description):\n{task_md}\n\n"
+                f"Current file contents:\n{files_txt}\n"
+                f"{prior_block}\n"
+                f"Fix every bug. Emit each fixed file as ### FILE: <path> + python fence."
+                + extra)
+        content, reasoning, usage, n = R.call_model(key, system, user, max_tokens=6000)
+        calls += n
+        usages.append(usage)
+        contents.append(content)
+        reasonings.append(reasoning)
+        applied = 0
+        for r in regions:
+            fname = E.file_of(r)
+            body, _lvl = R.extract_file_absorber(content, fname)
+            if body is not None:
+                (workdir / fname).write_text(body)
+                applied += 1
+        proc = subprocess.run([sys.executable, "check/check.py"], cwd=workdir,
+                              capture_output=True, text=True, timeout=200)
+        return proc.returncode, (proc.stdout + proc.stderr).strip(), applied
+
+    rc, out, applied = attempt_once()
+    print(f"attempt1: rc={rc} applied={applied} out={out[-300:]}", flush=True)
+    if rc != 0 and calls < BUDGET["max_tool_calls"] and R.cost_of(usages) < BUDGET["max_cost_usd"]:
+        rc, out, applied = attempt_once(
+            "\n\nCHECKER FEEDBACK (your previous files FAILED):\n" + out[-1500:] +
+            "\nFix the remaining failures. Re-emit the FULL fixed files as ### FILE: blocks.")
+        print(f"attempt2: rc={rc} applied={applied} out={out[-300:]}", flush=True)
+
+    assert any(r and r.strip() for r in reasonings), "reasoning trace missing"
+    tok = E.verdict_token(out)
+    if tok is None:
+        print(f"WARNING {arm}-{run_tag}: the checker rendered NO verdict token (rc={rc}) — "
+              "this record is void evidence, not a FAIL (brief section 5).", flush=True)
+    traj = {"arm": arm, "arm_kind": "solo-redacted",
+            # === EXP-012 HOOK: the two label expressions made total ======================
+            "arm_label": (label or solo_label(attempt, record)),
+            # === END EXP-012 HOOK ========================================================
+            "task": run_tag, "model": MODEL, "lane": LANE, "key_env": keyname,
+            "date": str(date.today()), "runner": runner_name or RUNNER_NAME,
+            "budget": {"max_tool_calls": BUDGET["max_tool_calls"],
+                       "max_cost_usd": BUDGET["max_cost_usd"]},
+            # === EXP-012 HOOK: the two label expressions made total ======================
+            "hill_start": solo_hill_start(attempt, record),
+            # === END EXP-012 HOOK ========================================================
+            "handed_record": (None if record is None else E.handed_meta(record)),
+            "usage": {"total_tokens": R.tokens_of(usages), "cost": R.cost_of(usages),
+                      "model_calls": calls},
+            "reasoning": "\n\n===== NEXT ATTEMPT =====\n\n".join(reasonings),
+            "content": "\n\n===== NEXT ATTEMPT =====\n\n".join(contents),
+            "checker": {"exit_code": rc, "verdict_marker": tok, "output_tail": out[-500:]}}
+    out_dir = Path(traj_dir or TRAJ)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    traj["amendment"] = "AMEND-001"
+    traj["probe_replicate_suffix"] = out_suffix or ""
+    traj["wall_clock_s"] = round(time.time() - _T0, 2)
+    outp = out_dir / f"{arm}-{task_id}-{attempt}{out_suffix or ''}-mimo-v2.5.json"
+    outp.write_text(json.dumps(traj, indent=1))
+    print(f"SAVED {outp} calls={calls} cost={R.cost_of(usages):.6f} "
+          f"tokens={R.tokens_of(usages)} rc={rc} "
+          f"reasoning_chars={sum(map(len, reasonings))}", flush=True)
+    return rc
+
+
 # ------------------------------------------- the copy's faithfulness, proven offline ---
+
+def solo_label(attempt, record):
+    """The solo arm's label, defined on EVERY branch.
+
+    `run_exp011.run_a_debug` computes this label (and `hill_start`) from `record[...]`
+    unconditionally on attempt-2, so a cold solo on attempt-2 — the run EXP-012's cold source
+    IS — raises TypeError inside the frozen runner *after* both paid calls. Found by running
+    Phase A's first live draw on 2026-09-12 (~$0.0035 of calls lost with no trajectory
+    written; the counter records the retry). The copy below is the frozen function everywhere
+    the frozen function is defined; `equivalence_check` proves both halves of that claim.
+    """
+    if attempt == "attempt-1":
+        return "A-cold (solo, A-0 probe)"
+    if record is not None:
+        return f"A-hot-{record['form']} (solo + {record['form_label']})"
+    return "A_cold (cold source: solo, no record, no hill, on the arm's own snapshot)"
+
+
+def solo_hill_start(attempt, record):
+    if attempt == "attempt-1":
+        return "cold (no memory, no record)"
+    if record is not None:
+        return f"fresh (no hill) + {record['form_label']} record"
+    return "cold (no memory, no record) — the arm's own snapshot, no hill, no handed record"
 
 EQUIV_FIXTURE_RECORD = {
     "task": TASK_ID, "family": "debug", "source": "equivalence fixture",
@@ -683,10 +798,71 @@ def equivalence_check():
                         f"model: {frozen_calls} vs {my_calls}")
     n_rounds = len(fa.get("rounds") or [])
     calls_per_round = len((fa.get("rounds") or [{}])[0].get("workers") or [])
-    print(f"  equivalence: {n_rounds} round(s) x {calls_per_round} worker(s), "
+    print(f"  equivalence (colony, hook OFF): {n_rounds} round(s) x {calls_per_round} worker(s), "
           f"{fa.get('tool_calls')} tool call(s), exit {fa.get('checker_exit')}; "
           f"fields compared {len(set(fa) | set(fm))}, differences {diffs or 'none'}, "
           f"copy-only keys {extra or 'none'}")
+
+    # (b) the SOLO copy, on the branch the frozen runner CAN execute: a hot solo with a record.
+    saved = R.call_model
+    a2 = Path(tempfile.mkdtemp(prefix="exp012-eq-solo-frozen-"))
+    m2 = Path(tempfile.mkdtemp(prefix="exp012-eq-solo-copy-"))
+    try:
+        R.call_model = _stub_call
+        _stub_call.calls = []
+        with redirect_frozen_traj(a2, silence_events=True):
+            E.run_a_debug(TASK_ID, ATTEMPT, "A_R1", "dry-stub-key", "dry-stub",
+                          task_src, EQUIV_FIXTURE_RECORD)
+        f_traj = _read_json(a2 / f"A_R1-{TASK_ID}-{ATTEMPT}-mimo-v2.5.json")
+        f_calls = list(_stub_call.calls)
+        _stub_call.calls = []
+        run_solo(TASK_ID, ATTEMPT, "A_R1", "dry-stub-key", "dry-stub", task_src,
+                 EQUIV_FIXTURE_RECORD, runner_name=E.RUNNER_NAME, traj_dir=m2)
+        m_traj = _read_json(m2 / f"A_R1-{TASK_ID}-{ATTEMPT}-mimo-v2.5.json")
+        m_calls = list(_stub_call.calls)
+        # (c) the branch the frozen runner CANNOT execute: a cold solo on attempt-2.
+        R.call_model = _stub_call
+        frozen_raised = None
+        _stub_call.calls = []
+        try:
+            with redirect_frozen_traj(a2, silence_events=True):
+                E.run_a_debug(TASK_ID, ATTEMPT, "A_cold", "dry-stub-key", "dry-stub",
+                              task_src, None)
+        except TypeError as e:
+            frozen_raised = f"TypeError: {e}"
+        _stub_call.calls = []
+        run_solo(TASK_ID, ATTEMPT, "A_cold", "dry-stub-key", "dry-stub", task_src, None,
+                 runner_name=E.RUNNER_NAME, traj_dir=m2)
+        cold_traj = _read_json(m2 / f"A_cold-{TASK_ID}-{ATTEMPT}-mimo-v2.5.json")
+    finally:
+        R.call_model = saved
+        shutil.rmtree(a2, ignore_errors=True)
+        shutil.rmtree(m2, ignore_errors=True)
+
+    sf, sm = _scrub(_norm(f_traj)), _scrub(_norm(m_traj))
+    sdiffs = [k for k in sorted(set(sf) | set(sm)) if sf.get(k) != sm.get(k)]
+    sextra = sorted(set(m_traj) - set(f_traj))
+    if sdiffs:
+        problems.append(f"the solo copy differs from the frozen runner on {sdiffs}")
+    if sextra:
+        problems.append(f"the solo copy adds fields beyond the frozen runner's: {sextra}")
+    if f_calls != m_calls:
+        problems.append(f"the solo copies sent different call sequences: {f_calls} vs {m_calls}")
+    if not frozen_raised or "NoneType" not in frozen_raised:
+        problems.append("the frozen solo runner did NOT raise on the record-less attempt-2 "
+                        "branch — re-read the copy's justification (it must differ from the "
+                        "frozen runner only where the frozen runner is undefined)")
+    if not (cold_traj.get("arm_label") and cold_traj.get("hill_start")
+            and cold_traj.get("handed_record") is None):
+        problems.append("the solo copy's cold branch did not produce a complete trajectory")
+    print(f"  equivalence (solo, record present): {sf.get('usage', {}).get('model_calls')} "
+          f"call(s), exit {sf.get('checker', {}).get('exit_code')}; fields compared "
+          f"{len(set(sf) | set(sm))}, differences {sdiffs or 'none'}, copy-only fields "
+          f"{sextra or 'none'}")
+    print(f"  the frozen runner on the record-less attempt-2 branch: "
+          f"{frozen_raised or 'DID NOT RAISE'} (the copy defines that branch: "
+          f"label={cold_traj.get('arm_label')!r})")
+
     if problems:
         print("EQUIVALENCE CHECK: FAILED")
         for p in problems:
@@ -1057,10 +1233,13 @@ def run_arm(arm, draw):
         raw_path.replace(orphan)
         print(f"WARNING: parked a stale trajectory at {orphan.name} before this run.", flush=True)
     if KIND[arm] == "solo":
-        with redirect_frozen_traj(TRAJ):
-            rc = E.run_a_debug(TASK_ID, ATTEMPT, arm, key, keyname, task_src, record)
+        rc = run_solo(TASK_ID, ATTEMPT, arm, key, keyname, task_src, record,
+                      label=ARM_LABEL[arm])
     elif arm == TREATMENT:
-        with redirect_frozen_traj(TRAJ):
+        # the frozen colony runner, redirected into EXP-012's own directory; its hill-ledger
+        # side channel is silenced here so the run is emitted to the ledger exactly once,
+        # after relocation, by this runner (one run = one event set).
+        with redirect_frozen_traj(TRAJ, silence_events=True):
             rc = E.run_c_debug(TASK_ID, ATTEMPT, "C_single", key, keyname, task_src,
                                record, inherited)
     else:
