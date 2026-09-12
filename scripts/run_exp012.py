@@ -2187,7 +2187,15 @@ def main():
         return status()
     if args[0] == "--score":
         return score(args[1] if len(args) > 1 else "primary")
-    if len(args) >= 2:
+    if len(args) >= 2 and not args[0].startswith("-"):
+        # Strict shape (2026-09-12, after it cost money): `A_R1 1 --dry-run` was accepted as
+        # `A_R1 1` and ran a LIVE arm, because trailing arguments were ignored. A live run takes
+        # exactly <arm> <draw>; every other invocation is a top-level flag handled above.
+        if len(args) != 2:
+            raise SystemExit(
+                f"REFUSING unknown argument(s) {args[2:]!r}: a live run is exactly "
+                f"`<arm> <draw>` and this file has no other per-arm flag. `--dry` is a top-level "
+                f"flag with no arm (`--dry`, not `A_R1 1 --dry`). Nothing was spent.")
         try:
             draw = int(args[1])
         except ValueError:
