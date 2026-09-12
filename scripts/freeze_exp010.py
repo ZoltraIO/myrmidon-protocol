@@ -25,7 +25,7 @@ TASKS = LAB / "experiments" / "EXP-010" / "tasks"
 
 SNAPSHOTS = ("J-01/attempt-1", "J-01/attempt-2", "J-02/attempt-1", "J-02/attempt-2")
 
-EXCLUDE_DIRS = {"__pycache__", ".pytest_cache", "artifacts", "memory", "repro"}
+EXCLUDE_DIRS = {"__pycache__", ".pytest_cache", ".hypothesis", "artifacts", "memory", "repro"}
 EXCLUDE_FILES = {"ACCOUNT.md", "VERDICT.md"}
 EXCLUDE_SUFFIX = {".pyc", ".pyo", ".db-shm", ".db-wal"}
 

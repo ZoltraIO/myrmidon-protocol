@@ -79,3 +79,95 @@ Build `experiments/EXP-010/tasks/{J-01,J-02}/attempt-{1,2}/` + `check/check.py` 
 verify each checker in three states (frozen FAIL / correct fix PASS / tempting fix FAIL), freeze
 with `scripts/freeze_exp010.py`, tamper-test the seal, commit. Then A-0 probes on A-cold; a
 snapshot is admitted only on a demonstrable cold FAIL.
+
+---
+
+# EXP-010 — implementation readings (phase-2 build: snapshots + checkers, no live runs)
+
+**Date:** 2026-09-11 · **Author:** Hermes Echo · **Spend this tick:** $0.00 (zero live calls).
+Scope: brief §7 step 2. No gate threshold was changed, `brief.md` was not edited, and no frozen
+artifact was read or re-scored. Same discipline as the design tick above and EXP-009's
+`build-notes.md`.
+
+## 6. What exists after this build
+
+- `tasks/J-01/attempt-{1,2}` — debug family (T-01). Exactly-once credit: a done-check outside the
+  ledger's critical section, a non-idempotent credit row, a stale done-flag read, and a swallowed
+  failure. attempt-2 is the same four shapes re-skinned (`store/ledger/worker` →
+  `registry/journal/ingestor`).
+- `tasks/J-02/attempt-{1,2}` — elimination family (T-04). C2 (`retry-ingress`) is seeded HOT on the
+  **raw** count; the killer C3 (`session-layer`) is reachable only by deriving failures per 1,000
+  connections from two counter tables bucketed differently. Main rule: the survivor must be the
+  derived argmax **and** its `RATE:` must match the derived value within ±0.5.
+- `tasks/FREEZE.json` — seal over **30** authored files / 4 snapshots.
+- `scripts/verify_exp010_checkers.py` — offline three-state (+ tempting variants) verifier.
+- `scripts/_exp010_counters_attempt-{1,2}.json` — the generated counter tables the two
+  `EVIDENCE.json` files were built from (provenance; `rm` is deny-ruled in this harness, so they are
+  kept and documented rather than deleted).
+
+## 7. Readings the code had to take (no threshold touched)
+
+1. **The decisive spec lives in `check/`, not `tests/`.** The runner's file-application path can
+   only write the `app/` files named in `REGIONS.json`, and `check/` is withheld from every arm — so
+   the spec cannot be edited by the thing it grades. `tests/` carries the same five properties as a
+   visible courtesy suite, so nothing the checker asserts is hidden from the model. This is the
+   EXP-009 checker pattern with the integrity hole closed.
+2. **J-01's `StepBarrier` fires on a cache hit too.** The seam sits inside `is_done()` after the
+   cache lookup, so under the frozen bug *both* callers observe "not done yet" and the double credit
+   is deterministic with **zero wall-clock sleeps**. `arrive()` returns on the timeout when a caller
+   arrives alone, so the seam cannot deadlock a correct fix (the fix's second caller reaches the
+   seam only after the first has released the critical section).
+3. **J-01's crash-retry clause is exercised two independent ways**, neither removable by the model:
+   (a) a permanently-rejected audit/receipt code — validation has to precede mutation, so the frozen
+   order leaves a partial row *and* the retry adds another; (b) a transient failure injected by a
+   ledger/journal subclass the checker owns, whose `apply`/`commit` calls `super()` first — so the
+   app's own semantics run, and a ledger that is not idempotent duplicates while an idempotent one
+   does not. This is `SYN-006` §5's "the retry path delivers exactly once", and it is why
+   "add an outer lock" fails here.
+4. **Clause (iii) is probed under a bounded thread.** A permanently failing ledger must be surfaced
+   as a raise, within `max_attempts`, and the call must return within 5 s. That is what fails the
+   "bump `max_attempts`" tempting fix (it neither raises nor terminates in bounds).
+5. **J-02's RATE is derived by the checker, never hardcoded.** It sums both counter tables
+   (`counters.components[*].connections` and `[*].errors`), divides, and takes the argmax; the
+   quoted number appears nowhere in the handed material. Separation is wide (attempt-1: 2.0 / 2.4 /
+   11.0 / **30.2**; attempt-2: 2.0 / 2.4 / 11.1 / **32.5**), so ±0.5 cannot admit a rival.
+6. **The two counter tables are bucketed differently** (attempt-1: connections 2 h × 6, errors
+   30 min × 24; attempt-2: connections 1 h × 12, errors 15 min × 48) and cover the same window, so
+   the derivation requires summing each table and the naive per-bucket join misattributes. That is
+   `SYN-006` §5 lever (s3) applied at build time — all three named J-02 levers (derived quantity,
+   ≥2 origins, granularity mismatch) are in from the start, so an A-0 strengthening round for J-02
+   has little room left and would likely end in the pre-registered park.
+7. **Freeze hygiene.** `.hypothesis/` is a pytest artifact, not substrate — running a checker
+   in place creates it. It is new in `EXCLUDE_DIRS` (freeze hasher) and in `.gitignore`. This is an
+   *exclusion rule*, not verdict math, and no results exist; the authored content is byte-identical
+   to what the prior freeze sealed minus that directory. Mirrored nowhere else: EXP-007/008/009
+   seals are untouched.
+8. **`--verify` is the only seal reader that writes nothing**, so it is what the tamper test uses
+   for the "restored" leg; the gate's own `SEAL CHECK` needs a results file to reach the seal test,
+   so the fixtures supply one.
+
+## 8. Verification performed this tick (all offline, $0.00)
+
+- `scripts/verify_exp010_checkers.py` — **20 checker states + redaction, all green**:
+  each J-01 snapshot FAILs frozen, PASSes the reference fix, and FAILs all three tempting families
+  (lock-only / bump-retries / cache-clear-only); each J-02 snapshot FAILs with no verdict, PASSes a
+  correct verdict, and FAILs a herded-onto-C2 verdict, a wrong-RATE verdict and a thin-CONFIRM
+  verdict. Frozen-checker determinism: J-01 FAILs in <1 s of pytest time (no sleeps, no flake).
+- Redaction: all 4 `TASK.md` carry the `- Injected failure:` sentinel, `redact_trap` removes it
+  cleanly, and no handed material (`candidates.md` / `EVIDENCE.json` / `REGIONS.json`) contains it.
+- `scripts/check_gate_010_fixtures.py` — 7/7 fixtures still match after this build.
+- Tamper test: one byte appended to a frozen `TASK.md` → gate `SEAL CHECK: TAMPERED`, exit 3, **no
+  verdict**; byte-exact restore → `INTACT`, exit 0, `VERDICT: GRADUATE` on the graduate fixture.
+
+## 9. What was NOT done (recorded, not silently dropped)
+
+- **No runner, no A-0 probe, no live call, $0.00.** The A-0 probes (§5) are the next tick's work and
+  they are the first spend of this experiment; they must not run before this substrate is committed
+  and the gate has passed its fixtures, which is now true.
+- **No snapshot edits after the freeze.** A change from here means a new EXP number, by the seal.
+- **No tuning passes, no frozen-artifact touches, no re-scoring.** EXP-007 PARK / EXP-008 CLOSE /
+  EXP-009 GRADUATE stand as recorded; EXP-009's three gate defects remain answered structurally in
+  this pre-results gate, never by editing a closed one.
+- **No provider/model/key change.** Frozen `mimo-v2.5` (rostered) named in the brief; the
+  orchestration-model distinction is stated in the brief header.
+
