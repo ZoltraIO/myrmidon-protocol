@@ -123,7 +123,17 @@ def rebuild(traj, task_src, workdir):
 
 
 def _run(argv, cwd, timeout=CHECKER_TIMEOUT_S):
-    return subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+    """A checker invocation with ONE bounded retry at the SAME cap (2026-09-12).
+
+    Measured on the frozen, unmodified snapshot under unrelated host load: the checker took
+    204.6 s against its 200 s cap, so one invocation can be starved and the next finish. The cap
+    is not moved; a second timeout propagates exactly as before, so a starved replay is never
+    silently read as a differing verdict.
+    """
+    try:
+        return subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout)
 
 
 def run_frozen_checker(workdir):

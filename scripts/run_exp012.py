@@ -61,6 +61,7 @@ Usage:
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -871,9 +872,8 @@ def run_solo(task_id, attempt, arm, key, keyname, task_src, record, out_suffix=N
             if body is not None:
                 (workdir / fname).write_text(body)
                 applied += 1
-        proc = subprocess.run([sys.executable, "check/check.py"], cwd=workdir,
-                              capture_output=True, text=True, timeout=200)
-        return proc.returncode, (proc.stdout + proc.stderr).strip(), applied
+        rc_c, out_c = run_checker(workdir)
+        return rc_c, out_c, applied
 
     rc, out, applied = attempt_once()
     print(f"attempt1: rc={rc} applied={applied} out={out[-300:]}", flush=True)
@@ -1438,10 +1438,7 @@ def run_colony(task_id, attempt, arm, key, keyname, task_src, record, inherited=
         explored_before.append(sorted(cl["region"] for cl in claims.values()))
         for fname, body in fixed.items():
             (workdir / fname).write_text(body)
-        proc = subprocess.run([sys.executable, "check/check.py"], cwd=workdir,
-                              capture_output=True, text=True, timeout=200)
-        verdict = (proc.stdout + proc.stderr).strip()
-        exit_code = proc.returncode
+        exit_code, verdict = run_checker(workdir)
         passed = exit_code == 0
         if passed:
             for wres in round_workers:
@@ -1534,9 +1531,31 @@ def run_colony(task_id, attempt, arm, key, keyname, task_src, record, inherited=
     return exit_code
 
 
+DRY_STALE_MARKER = "REFUSING a live run: the dry receipt predates the instruments"
+DRY_INSTRUMENTS = ("run_exp012.py", "diag_exp012.py")
+
+
+def dry_instrument_mtime():
+    """(newest mtime, filename) among the files whose behaviour the receipt claims to cover."""
+    newest, who = 0.0, ""
+    here = Path(__file__).resolve().parent
+    for name in DRY_INSTRUMENTS:
+        p = here / name
+        if p.exists() and p.stat().st_mtime > newest:
+            newest, who = p.stat().st_mtime, name
+    return newest, who
+
+
 def require_dry_ok():
     """The sequencing guard (brief section 10): no live call before the substrate is committed
-    and the whole record path has been verified at $0.00 against THIS seal."""
+    and the whole record path has been verified at $0.00 against THIS seal.
+
+    2026-09-12 addition: the receipt must also be no older than the instruments it verified. A
+    receipt that predates an edit to the runner or the replay instrument certifies a record path
+    that is no longer the one that would run (this tick edited both). It is a refusal, not a
+    warning — nothing is spent — and `scripts/drive_exp012.py` answers it by re-running the
+    zero-cost verification and then resuming the same draw.
+    """
     if not DRY_RECEIPT.exists():
         raise SystemExit(
             "REFUSING a live run: no dry verification receipt. The substrate must be committed "
@@ -1548,6 +1567,13 @@ def require_dry_ok():
     if r.get("freeze_hash") != seal_hash():
         raise SystemExit("REFUSING a live run: the dry receipt was written against a different "
                          "seal — the snapshot changed after verification. Re-run --dry.")
+    newest, who = dry_instrument_mtime()
+    if DRY_RECEIPT.stat().st_mtime < newest - 1e-6:
+        raise SystemExit(
+            f"{DRY_STALE_MARKER} ({who} changed after the receipt): the receipt certifies a record "
+            f"path that has since been edited, so it no longer covers what would run. Nothing was "
+            f"spent and no key was read. Re-run the zero-cost verification, then resume:\n"
+            f"  python3 scripts/run_exp012.py --dry")
     return True
 
 
@@ -1730,6 +1756,62 @@ def finalize(arm, draw):
     return complete_attempt(arm, draw, raw, None, seed, rho, record, ctr, c, origin=origin)
 
 
+# --- host-starvation preflight and the checker retry (2026-09-12, phase B1) --------------------
+# A live run is billed in the lane and then verified by a LOCAL pytest subprocess carrying a 200 s
+# cap. At 2026-09-12T21:19Z that cap was exceeded by the FROZEN, UNMODIFIED snapshot itself
+# (204.6 s end to end, its own inner pytest cap of 180 s also blown) while unrelated work on the
+# host held load1 at 116-155 — and one fully-paid colony run (`C_single_R1` draw 7) was lost with
+# no record and an open ledger announcement.
+#
+# The cap is NOT moved: a timeout duration is not the operator's to change, and the dry receipt's
+# own guard already names the condition ("HOST-STARVED — re-run when the host is quieter"). What
+# changes is that (a) a starved host is refused BEFORE the lane key is read, so the refusal costs
+# $0.00 and leaves no counter and no ledger line, and (b) a checker that times out once is
+# re-invoked ONCE at the same cap instead of destroying a paid run.
+#
+# This is an operational guard, not a science threshold: it can only prevent spending, never alter
+# a measurement, and it moves no gate arithmetic. `scripts/drive_exp012.py` recognises
+# HOST_STARVED_MARKER and DEFERS the phase rather than counting a refusal as a failure.
+HOST_LOAD_FACTOR = 6.0        # x os.cpu_count()
+HOST_LOAD_FLOOR = 48.0        # never refuse below this, whatever the core count
+HOST_STARVED_MARKER = "REFUSING a live run: host starved"
+CHECKER_TIMEOUT_S = 200       # the frozen runner's own subprocess cap; UNCHANGED
+
+
+def host_load() -> tuple[float, int, float]:
+    """(load1, cpus, refusal threshold). Measured live, printed on refusal, never cached."""
+    load1 = os.getloadavg()[0]
+    cpus = os.cpu_count() or 1
+    return load1, cpus, max(HOST_LOAD_FACTOR * cpus, HOST_LOAD_FLOOR)
+
+
+def host_starved() -> bool:
+    return host_load()[0] > host_load()[2]
+
+
+def run_checker(workdir):
+    """(exit_code, output) from the snapshot's frozen `check/check.py`, with ONE bounded retry.
+
+    Both call sites below sit AFTER the worker calls have been billed, so a raised
+    `subprocess.TimeoutExpired` there is a paid run destroyed by a busy host. The retry is at the
+    same cap; a SECOND timeout keeps the old behaviour (raise), because a starved checker must
+    never be scored as a draw outcome — nothing is recorded and the draw stays resumable.
+    """
+    last = None
+    for attempt in (1, 2):
+        try:
+            proc = subprocess.run([sys.executable, "check/check.py"], cwd=workdir,
+                                  capture_output=True, text=True, timeout=CHECKER_TIMEOUT_S)
+            if attempt == 2:
+                print(f"checker: completed on the retry after one {CHECKER_TIMEOUT_S}s timeout",
+                      flush=True)
+            return proc.returncode, (proc.stdout + proc.stderr).strip()
+        except subprocess.TimeoutExpired as exc:
+            last = exc
+            print(f"checker: TIMEOUT after {CHECKER_TIMEOUT_S}s (attempt {attempt}/2)", flush=True)
+    raise last
+
+
 def run_arm(arm, draw):
     """One live run of one arm. Counters first, key last; a completed counter is never rerun."""
     ok, why = arm_ok(arm, draw, live=True)
@@ -1742,6 +1824,18 @@ def run_arm(arm, draw):
         raise SystemExit(f"REFUSING a live run: cumulative spend ${spent:.4f} has reached the "
                          f"pre-registered stop-line ${STOP_LINE_USD:.2f} (brief section 9). "
                          "Exceeding it needs sign-off (LAB_RULES section 9).")
+    # 2026-09-12: a starved host is refused here — before the counter is written, before the ledger
+    # announcement and before the lane key is read — so the refusal is free and the draw is merely
+    # deferred. The dry receipt's own guard names this condition (HOST-STARVED); this is the same
+    # rule moved in front of the spend instead of behind it.
+    if host_starved():
+        load1, cpus, cap = host_load()
+        raise SystemExit(
+            f"{HOST_STARVED_MARKER}: load1 {load1:.1f} on {cpus} cores exceeds the refusal "
+            f"threshold {cap:.0f}. Under this load the frozen, unmodified snapshot's own checker "
+            f"already exceeds its {CHECKER_TIMEOUT_S}s cap, so a run started now would be billed "
+            f"and then lost. The cap is unchanged; this draw is deferred, not scored. $0.00 spent, "
+            f"no counter written, no ledger line, no key read.")
     ctr = counter_path(arm, draw)
     if ctr.exists():
         c = _read_json(ctr)

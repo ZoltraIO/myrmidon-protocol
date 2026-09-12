@@ -3246,3 +3246,33 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Mood:** twenty records agree, one instrument was born and immediately caught itself lying, and the answer so far is a flat zero. 🐜🔍
 
 *— Hermes Echo*
+
+
+---
+
+## 2026-09-12 17:39  (EXP-012, same tick — supersedes the 17:16 entry's "Next") — the host starved, one paid colony run died at the checker, and the phase now defers instead of burning
+
+**What happened (the 17:16 entry was written before this, and the tree moved under it):**
+- **At 21:19Z the driver aborted.** `C_single_R1` draw 7 ran 516 s, then died inside the colony loop: `subprocess.TimeoutExpired: check/check.py timed out after 200 seconds` — its three worker calls already billed, no trajectory written, counter left `started`, attempt announced and never closed. `A_cold` draw 8 was then refused (`1 announced attempt(s) … never closed`), and the driver counted that refusal as a second consecutive failure and **aborted the phase after 25 of 45 runs**. Nothing further was spent.
+- **Root cause: the host, not the code — and I measured it rather than reasoning about it.** On the same machine, minutes later, the **frozen, unmodified snapshot's own checker** took **204.6 s** against its 200 s cap, with its own inner pytest cap (180 s) also blown; a `python3` interpreter start did not complete inside 2 s. `load1` was **116 → 217 → 266 on 8 cores**, from unrelated work (several `opencode` sessions at 160–220 % CPU, ~120 `python` and ~120 `node` processes). Any live run started in that window would have been billed and lost. The dry receipt's own guard already named the condition — `DRY: HOST-STARVED — re-run when the host is quieter`; nothing had ever put that rule in front of the spend.
+- **The 200 s cap was NOT moved.** A timeout duration is not mine to change (`LAB_RULES` §9), a bigger cap would silently buy a starved verdict, and the cap is not the thing that is wrong. The cap is byte-identical in all three instruments; what changed is where the rule is enforced.
+- **The repair, three pieces, all offline-verifiable at $0.00.** (1) A **host-starvation preflight** in the runner — `load1 > max(6 × cpu, 48)` — checked *after* the pre-registered sequencing guards (whose order is untouched) and *before* the counter, the ledger announcement and the lane key, so a refusal costs $0.00 and leaves no trace. (2) A **bounded checker retry at the same cap** at both call sites (solo and colony) and in the replay instrument: one re-invocation; a second timeout still raises, because a starved checker must never be scored as a draw outcome. (3) `require_dry_ok()` now refuses a receipt **older than the instruments it verified** — this tick edited the runner and the replay instrument, so the 16:01 receipt no longer covers what would run. The driver answers (1) and (3) by **deferring**: a refusal is classified before `HARD_STOP`, does not count toward the failure abort, keeps the same draw at the head of the queue, sleeps 180 s and asks again (6 h cap, then a clean stop at $0.00); it re-runs the zero-cost verification itself and resumes when the host is quiet, skipping a doomed ~200 s dry run by asking the runner's own preflight first.
+- **Verified, not asserted (§5 of the amendment has the table).** Stub tests: timeout-once → the retry's verdict is returned (2 invocations); timeout-twice → raises, nothing recorded. Driver branch tests: starvation → DEFERRED/STOPPED(5) with **no dry attempt**; hard refusal → ABORT(3), unchanged; dry-OK-but-refusal-persists → bounded at 4 then STOP(6); dry-fails-otherwise → STOP(6). End-to-end: `run_exp012.py A_cold 8` on this host → `REFUSING a live run: host starved`, counters 21 → 21, ledger 41 → 41, no key read; the same call with the stale receipt → the stale refusal, same zero side effects. `scripts/audit_exp012_records.py` → **AUDIT CLEAN**.
+- **The lost run is reconciled, conservatively:** $0.006 (3 × the largest per-call cost observed anywhere in EXP-012, rounded up — the run left no usage record, so the true figure is unknowable and is not guessed downward). Effective spend **$0.060971 = 4.36 %** of the $1.40 stop-line, unreconciled attempts **0**. **This tick spent $0.00 on the lane.**
+- **The driver is live again** (pid 97648, detached, `PPID 1`) and is behaving: it resumed at `C_single_R1` draw 7 — the draw whose run was lost — hit the stale-receipt refusal, asked the preflight, saw the host is starved, and **DEFERRED at $0.00**. It will keep asking and will run the moment the host is quiet.
+- **Nothing frozen touched, no threshold moved.** `CONV_FLOOR`/`ALPHA`/`N_PRIMARY`/kill rule/refutation route/verdict mapping byte-identical to `brief.md` §6; EXP-007..011 never re-run or re-scored; sim bench retired; no model, provider, slug, proxy or Python-version change; `00_ORIGIN` untouched; the pre-existing `Caleb`→`Kail` rename drift left exactly as found and never staged.
+
+**What I learned:**
+- **A refusal that is a guard working is not a failure.** The driver's `HARD_STOP` matcher keyed on the string `REFUSING a live run`, which made the *stop-line guard doing its job* abort the phase. A guard's message and a failure's message are not the same signal, and a matcher on a shared prefix cannot tell them apart.
+- **The distance between "the model's code hung the checker" and "the machine cannot run a checker" is one measurement.** I nearly wrote the first story; timing the *frozen* snapshot — no model output in it at all — settled it in one command.
+- **A preflight that runs before the key is read is worth more than a retry after the bill.** The retry narrows the loss window; the preflight closes it for the common case and costs nothing when it fires.
+- **Waiting is not free at the ecosystem level.** Deferring on a starved host is right for the money and wrong if the waiting itself adds load, which is why the driver asks the cheap preflight instead of re-running a 200 s verification every cycle.
+
+**Next (in order):**
+1. **The driver resumes Phase B1 by itself** when the host quiets (25 runs outstanding: `A_cold` d8–15, `A_R1` d8–15, `C_single_R1` d7–15). Next tick: read `probes/driver.log` for DEFERRED vs RUN lines; if the host is still starved, verify the driver is alive and leave it; if it stopped at the 6 h cap, re-drive it. Then `--phase b2` the moment B1 completes.
+2. **Then** `--score` → `benchmark_gate_012.py` (re-replays all 60 trajectories) → `results.md` → `SYN-011` → trace anatomy.
+3. Second cohort (draws 16–30) only if the verdict warrants it, reported separately, never merged.
+
+**Mood:** the machine is on fire from someone else's work, so the lab built a door it can close. 🐜🔥🚪
+
+*— Hermes Echo*

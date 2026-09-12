@@ -148,6 +148,31 @@ def run_one(arm: str, draw: int) -> tuple[int, str, float]:
 HARD_STOP = ("REFUSING a live run", "reached the pre-registered stop-line",
              "unreconciled", "dry receipt")
 
+# A refusal that is NOT a failure. `run_exp012.py` refuses to start a run while the host is
+# starved (its own measured preflight; 2026-09-12T21:19Z, load1 116-155, the frozen checker over
+# its 200 s cap, one paid colony run lost). That refusal costs $0.00 and writes nothing, so the
+# driver treats it as a DEFER: it does not count toward the consecutive-failure abort, it keeps the
+# same draw at the head of the queue and it sleeps before asking again. The phase therefore resumes
+# by itself the moment the host is quiet, and still cannot spend while it is not.
+HOST_STARVED_MARKER = "REFUSING a live run: host starved"
+DRY_STALE_MARKER = "REFUSING a live run: the dry receipt predates the instruments"
+DEFER_SLEEP_S = 180
+DEFER_CAP_S = 6 * 3600
+
+
+def runner_says_starved() -> bool:
+    """Ask the runner's OWN preflight for the starvation verdict — one source of truth for the
+    threshold, ~2 s, $0.00, no key, no network. Used only to skip a doomed ~200 s dry re-run."""
+    try:
+        out = subprocess.run(
+            [sys.executable, "-c",
+             "import sys; sys.path.insert(0, 'scripts'); import run_exp012 as X;"
+             "print('STARVED' if X.host_starved() else 'OK')"],
+            cwd=LAB, capture_output=True, text=True, timeout=60)
+        return "STARVED" in (out.stdout or "")
+    except Exception:
+        return False
+
 
 def drive(phase: str) -> int:
     plan = phase_plan(phase)
@@ -164,8 +189,10 @@ def drive(phase: str) -> int:
             log("PHASE b1 already complete.")
         return 0
     t0 = time.time()
-    ran, fails = [], 0
-    for d, arm in todo:
+    ran, fails, deferred_s, stale_fixes = [], 0, 0.0, 0
+    i = 0
+    while i < len(todo):
+        d, arm = todo[i]
         rc, err, dt = run_one(arm, d)
         c = read_json(counter_path(arm, d)) or {}
         ok = c.get("status") == "done" and traj_path(arm, d).exists()
@@ -176,16 +203,67 @@ def drive(phase: str) -> int:
                         "failure_mode": c.get("failure_mode"),
                         "conversion": c.get("conversion"),
                         "cost_usd": c.get("cost_usd")})
-        else:
-            fails += 1
-            log(f"  NO RECORD for {arm} draw {d} (counter {c.get('status')!r}) — "
-                f"consecutive failures {fails}")
-            if any(s in err for s in HARD_STOP) or fails >= 2:
+            i += 1
+            continue
+        if HOST_STARVED_MARKER in err or DRY_STALE_MARKER in err:
+            if DRY_STALE_MARKER in err:
+                if runner_says_starved():
+                    log(f"  STALE RECEIPT for {arm} draw {d}: the host is starved, so the zero-cost "
+                        f"re-verification cannot pass (its own frozen-checker check) — deferring "
+                        f"rather than spending ~200s of dry on an already-busy host.")
+                else:
+                    log(f"  STALE RECEIPT for {arm} draw {d}: the dry receipt predates an "
+                        f"instrument edit, so it no longer covers the record path that would run. "
+                        f"Re-running the zero-cost verification ($0.00, no lane key, no network)...")
+                    dry = subprocess.run([sys.executable, str(RUNNER), "--dry"], cwd=LAB,
+                                         capture_output=True, text=True, timeout=RUN_CAP_S)
+                    dryout = (dry.stdout or "") + (dry.stderr or "")
+                    if dry.returncode == 0:
+                        stale_fixes += 1
+                        if stale_fixes > 3:
+                            write_summary(phase, ran, skipped, t0, time.time(), aborted=True,
+                                          reason="the dry receipt was re-verified but the runner "
+                                                 "still refused it (stale-fix loop)")
+                            log(f"PHASE {phase} STOPPED: {stale_fixes} successful dry re-runs and "
+                                f"the refusal persists — this needs a human, nothing was spent.")
+                            return 6
+                        log("  dry verification re-run: OK — retrying the same draw on a fresh "
+                            "receipt.")
+                        continue
+                    if "HOST-STARVED" not in dryout:
+                        log(f"  the dry verification FAILED on re-run (rc={dry.returncode}) — "
+                            f"stopping the phase; nothing was spent.")
+                        for line in dryout.strip().splitlines()[-6:]:
+                            log(f"    dry| {line}")
+                        write_summary(phase, ran, skipped, t0, time.time(), aborted=True,
+                                      reason="the dry verification failed on re-run")
+                        return 6
+                    log("  the dry re-verification cannot pass while the host is starved (its own "
+                        "frozen-checker check raises HOST-STARVED) — deferring.")
+            deferred_s += DEFER_SLEEP_S
+            log(f"  DEFERRED {arm} draw {d}: $0.00 spent, no counter, no ledger line, the same draw "
+                f"stays at the head of the queue. Sleeping {DEFER_SLEEP_S}s "
+                f"(deferred {deferred_s / 60:.0f} min of a {DEFER_CAP_S / 3600:.0f} h cap).")
+            if deferred_s > DEFER_CAP_S:
                 write_summary(phase, ran, skipped, t0, time.time(), aborted=True,
-                              reason=(err.strip().splitlines()[-1] if err.strip() else "no record"))
-                log(f"PHASE {phase} ABORTED after {arm} draw {d}: the runner refused or the run "
-                    f"produced no record. Nothing further was spent.")
-                return 3
+                              reason=f"host starved beyond the {DEFER_CAP_S / 3600:.0f} h deferral "
+                                     f"cap; nothing spent, phase resumes on the next drive")
+                log(f"PHASE {phase} STOPPED (not aborted): the host stayed starved for "
+                    f"{deferred_s / 3600:.1f} h. Nothing was spent; re-run this drive when the "
+                    f"host is quieter and it will pick up at {arm} draw {d}.")
+                return 5
+            time.sleep(DEFER_SLEEP_S)
+            continue
+        fails += 1
+        log(f"  NO RECORD for {arm} draw {d} (counter {c.get('status')!r}) — "
+            f"consecutive failures {fails}")
+        if any(s in err for s in HARD_STOP) or fails >= 2:
+            write_summary(phase, ran, skipped, t0, time.time(), aborted=True,
+                          reason=(err.strip().splitlines()[-1] if err.strip() else "no record"))
+            log(f"PHASE {phase} ABORTED after {arm} draw {d}: the runner refused or the run "
+                f"produced no record. Nothing further was spent.")
+            return 3
+        i += 1
     write_summary(phase, ran, skipped, t0, time.time())
     log(f"PHASE {phase} COMPLETE: {len(ran)} run(s) this drive, "
         f"{len(plan) - len(todo)} already done, spend now ${spend_now():.6f}")
