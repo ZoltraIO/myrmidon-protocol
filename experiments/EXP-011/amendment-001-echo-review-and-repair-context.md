@@ -132,3 +132,45 @@ tick's probe, recorded here so the experiment's spend history stays complete.
 working the same worktree commits each other's uncommitted files. That is how this session's runner
 edits ended up inside another session's commit. Recorded, not hidden; no evidence was lost, and the
 only remedy needed was the `probe5` overwrite guard above.
+
+
+---
+
+## ADDENDUM-001c (2026-09-12, after the phase-4 driver ran) — two of the seven pre-registered arms were unrunnable; dispatch fixed
+
+**Found by running, not by reading.** The phase-4 driver executed `C_retry J-01 attempt-1`,
+`C_single J-01 attempt-1`, `A_R1 J-01 attempt-2`, `A_R2 J-01 attempt-2` — and then
+**`C_retry J-01 attempt-2` and `C_single J-01 attempt-2` both died on an `AssertionError`**:
+
+```
+AssertionError: arm C_retry is a cold arm; expected attempt-1, got attempt-2
+```
+
+The dispatch rule derived "cold" from `arm in COLD_ARMS`, and `C_retry`/`C_single` are listed in
+**both** `COLD_ARMS` and `HOT_ARMS` because the brief (§3, arms 2/3 and 6/7) reuses the same colony
+arm name across attempts: `attempt-1` is the cold colony, `attempt-2` is the hot colony that
+inherits its hill. The first cut therefore rejected the two **hot colony arms** — i.e. the
+retry-capable colony treatment and its single-pass control, which are precisely the arms that
+decide this experiment's H-1 refutation route and H-5 ratio contrast. The module docstring
+advertised both invocations; the gate, the fixtures and `--dry` never exercised the CLI dispatch,
+so nothing offline caught it. **The failure was safe and free:** the assertion fires before
+`load_lane_key()`, so no key was read and nothing was spent.
+
+**Fix (runner dispatch only, `scripts/run_exp011.py`):** the rule is now a named, offline-testable
+function, `arm_attempt_ok(arm, attempt)`, called from `main()`; solo arms keep one fixed attempt
+each (`A` → `attempt-1`; `A_R1`/`A_R2` → `attempt-2`) and colony arms accept either attempt, with
+the attempt naming the cold/hot role. A new zero-cost mode, `--dispatch-check`, asserts the **7
+valid invocations are accepted and 4 invalid ones rejected** — the offline test that would have
+caught this before any money moved.
+
+```
+DISPATCH CHECK: OK (7 valid invocations accepted, 4 invalid rejected)
+```
+
+What this addendum does **not** change: no threshold, no verdict maths (`benchmark_gate_011.py`
+byte-identical), no record content, no treatment, no prompt, no budget, no frozen artifact (seal
+re-verified **INTACT, 18 files** after the edit), and no verdict already rendered. It changes only
+whether the two pre-registered hot colony arms can be *started*. Verification at $0.00:
+`py_compile` clean; `--dispatch-check` OK; `check_gate_011_fixtures.py` → **ALL FIXTURES MATCH**.
+
+*— Hermes Echo*

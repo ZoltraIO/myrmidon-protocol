@@ -1284,7 +1284,57 @@ def probe5(task_id, n=5, plan_only=False):
     return 0
 
 
+# ---- arm/attempt dispatch (AMEND-001c, 2026-09-12) -----------------------------------------
+# The brief's seven runs use SEVEN arm names but eight invocations: the colony arms carry the
+# SAME name across attempts (C_retry/C_single attempt-1 = the cold colony; attempt-2 = the hot
+# colony that inherits its hill, brief section 3 arms 2/3 and 6/7), while the solo arms have one
+# fixed attempt each (A = cold, A_R1/A_R2 = hot).
+# The first cut derived "cold" from `arm in COLD_ARMS` and therefore REJECTED attempt-2 for
+# C_retry/C_single -- making two of the seven pre-registered arms unrunnable. Found 2026-09-12 by
+# running the phase-4 driver at $0.00 (the assertion fires before any lane key is read). No
+# verdict math, no threshold, no treatment and no record content is touched by this fix.
+
+VALID_INVOCATIONS = (
+    ("A", "attempt-1"), ("C_retry", "attempt-1"), ("C_single", "attempt-1"),
+    ("A_R1", "attempt-2"), ("A_R2", "attempt-2"),
+    ("C_retry", "attempt-2"), ("C_single", "attempt-2"),
+)
+
+
+def arm_attempt_ok(arm, attempt):
+    """(ok, why) for one arm/attempt invocation. $0.00 and side-effect free: this function IS the
+    dispatch rule, and it is exercised offline by `--dispatch-check`."""
+    if arm not in COLD_ARMS + HOT_ARMS:
+        return False, f"unknown arm {arm!r} (rostered: {COLD_ARMS + HOT_ARMS})"
+    if attempt not in ("attempt-1", "attempt-2"):
+        return False, f"unknown attempt {attempt!r}"
+    if KIND[arm] == "solo":
+        expected = "attempt-1" if arm == "A" else "attempt-2"
+        if attempt != expected:
+            return False, (f"arm {arm} is a solo arm fixed to {expected}; got {attempt} "
+                           f"(A = the cold solo, A_R1/A_R2 = the hot solos)")
+        return True, f"{arm} {attempt} (solo)"
+    return True, (f"{arm} {attempt} ({'cold' if attempt == 'attempt-1' else 'hot'} colony, "
+                  f"{RATIO_LABEL[RATIO_OF_ARM[arm]]})")
+
+
 def main():
+    if len(sys.argv) >= 2 and sys.argv[1] == "--dispatch-check":
+        bad = []
+        for a, att in VALID_INVOCATIONS:
+            ok, why = arm_attempt_ok(a, att)
+            print(f"  [{'ok' if ok else 'REJECTED'}] {a} {att}: {why}")
+            if not ok:
+                bad.append((a, att))
+        for a, att in (("A", "attempt-2"), ("A_R1", "attempt-1"),
+                       ("C_retry", "attempt-3"), ("nope", "attempt-1")):
+            ok, why = arm_attempt_ok(a, att)
+            print(f"  [{'ACCEPTED (BUG)' if ok else 'rejected'}] {a} {att}: {why}")
+            if ok:
+                bad.append((a, att))
+        print(f"DISPATCH CHECK: {'OK' if not bad else 'FAILED ' + str(bad)} "
+              f"({len(VALID_INVOCATIONS)} valid invocations accepted, 4 invalid rejected)")
+        return 0 if not bad else 1
     if len(sys.argv) >= 3 and sys.argv[1] == "probe5":
         return probe5(sys.argv[2])
     if len(sys.argv) >= 3 and sys.argv[1] == "probe5-plan":
@@ -1317,12 +1367,9 @@ def main():
         arm, task_id, attempt = "A", sys.argv[2], "attempt-1"
     else:
         arm, task_id, attempt = sys.argv[1], sys.argv[2], sys.argv[3]
-        assert arm in COLD_ARMS + HOT_ARMS, f"unknown arm {arm}"
+        ok, why = arm_attempt_ok(arm, attempt)
+        assert ok, why
         assert task_id in TASK_IDS, f"unknown task {task_id}"
-        cold = arm in COLD_ARMS
-        expected = "attempt-1" if cold else "attempt-2"
-        assert attempt == expected, (f"arm {arm} is a {'cold' if cold else 'hot'} arm; "
-                                     f"expected {expected}, got {attempt}")
 
     # A-0 gate: the A-cold attempt-1 run IS the probe and is always allowed; every
     # other run for a task requires that probe to have FAILed (brief section 5).
