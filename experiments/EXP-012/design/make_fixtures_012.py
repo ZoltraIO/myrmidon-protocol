@@ -155,6 +155,9 @@ def build(n, cold_fails, hot_fails, cohort="primary", cold_override=None, mutate
         "meta": {
             "date": "2026-09-12", "model": "xiaomi/mimo-v2.5 (fixture)",
             "runner": "fixture (zero live calls)",
+            # issue-0002: a record must DECLARE live or fixture; a fixture declares itself here
+            # and in the top-level `_fixture` marker, and carries no trajectory provenance.
+            "verification_mode": "fixture",
             "budget_per_attempt": {"max_cost_usd": 8.0, "max_tool_calls": 40},
             "stop_line_usd": 1.4, "cohort": cohort, "n_draws": n,
             "snapshot": "J-01/attempt-2", "core_property": CORE,

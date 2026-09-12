@@ -21,9 +21,16 @@ WHAT IS NEW IN EXP-012 (all pre-results, by design rather than by post-hoc edit)
     intact: no checker token = CRASHED evidence, never a FAIL (EXP-011 AMEND-001), and the
     field is null on every PASS/CRASHED run because it is recorded only for a token-verified
     FAIL (a FAIL that carries no mode fails H-4d, it does not error the gate);
-  * H-4e (replay consistency) is a BLOCKING clause: every trajectory's final state must
-    be re-derivable by scripts/diag_exp012.py and agree with what the arm recorded
-    (replayed_exit == recorded_exit, replayed_vector == recorded_vector);
+  * H-4e (replay consistency) is a BLOCKING clause, and in a LIVE record it is enforced as an
+    INTEGRITY check with the trajectory files as ground truth: every scored record must name the
+    trajectory it was read from (`rec['traj']` = file + sha256), the file must hash to that
+    digest, and scripts/diag_exp012.py must RE-RUN on the sealed snapshot and reproduce the
+    record's exit, token, vector and failure_mode. A missing file, a changed file, a forged
+    vector or a trajectory scored out of position is exit 3, never a verdict -- the gate does
+    not trust the copied `recorded_*`/`replayed_*` fields it is handed (issue-0002). A record
+    that declares itself a FIXTURE (`meta.verification_mode='fixture'` + a top-level `_fixture`
+    marker, and no trajectory provenance) is judged on its internal coherence only, and that
+    mode is refused for a file named results.json;
   * integrity invariants that are not gate clauses -- an inconsistent record is a schema
     error (exit 3), never a verdict: declared sets must equal derived sets (carried from
     EXP-010/011), rho must be the draw's own cold failure vector (extracted, never
@@ -55,6 +62,7 @@ H-4 is blocking (it can withhold a GRADUATE, it cannot force a CLOSE). H-2 is re
 This script judges runs; it never runs tasks, never writes hill state.
 """
 
+import hashlib
 import json
 import re
 import sys
@@ -89,6 +97,11 @@ BASELINE_VALUES = (BASELINE_FAIL, BASELINE_PASS, BASELINE_SHAPE)
 FAILURE_MODES = ("PROPERTY", "COLLECTION")
 SPEC_REL = "check/spec_j1a2.py"                 # frozen property ids live here
 VERDICT_EXIT = {"GRADUATE": 0, "PARK": 1, "CLOSE": 2, "INCONCLUSIVE": 4}
+# A record must DECLARE which it is (issue-0002): 'live' records prove their trajectory
+# provenance and are re-replayed at gate time; 'fixture' records (top-level `_fixture` marker,
+# no trajectory provenance) are judged on internal coherence, and that mode may never be
+# claimed by the live record file itself.
+VERIFICATION_MODES = ("live", "fixture")
 
 # Cost semantics: reported per arm, never a gate (EXP-012's endpoint is conversion).
 # Only the kill condition reads cost, and it reads it as drift, not as a ratio.
@@ -105,6 +118,7 @@ sys.path.insert(0, str(EXP / "design"))
 import freeze_exp012  # noqa: E402  (keeper of the seal + exclusion rules)
 import stats  # noqa: E402          (Wilson / Clopper-Pearson intervals)
 import power_bars as pb  # noqa: E402  (the ONE implementation of the exact test)
+import diag_exp012  # noqa: E402    (the replay instrument H-4e gates on)
 
 fisher_greater = pb.fisher_greater
 
@@ -279,6 +293,133 @@ def _check_draw(where, draw, props, problems):
         problems.append(f"{where}: hot arms carry {len(hashes)} different handed records")
 
 
+def _verification_mode(results, source_path, problems):
+    """live | fixture — DECLARED, never assumed (issue-0002).
+
+    A live record must prove its trajectories (see `_live_trajectory_problems`); a fixture record
+    must say so with a top-level `_fixture` marker and must carry no trajectory provenance. The
+    live record file may never be judged in fixture mode, and a live record may not carry a
+    fixture marker: a mode that is claimed rather than declared is a schema error (exit 3).
+    """
+    meta = results.get("meta", {})
+    mode = meta.get("verification_mode")
+    if mode not in VERIFICATION_MODES:
+        problems.append(f"meta.verification_mode={mode!r} must be one of {VERIFICATION_MODES} — "
+                        "a record that does not say whether it is live or a fixture cannot be "
+                        "judged (H-4e)")
+        return None
+    marker = results.get("_fixture")
+    if mode == "fixture":
+        if not isinstance(marker, str) or not marker.strip():
+            problems.append("verification_mode 'fixture' without a top-level `_fixture` marker — "
+                            "fixture mode must be declared in the file, not claimed by a field")
+        if source_path is not None and Path(source_path).name == "results.json":
+            problems.append("the record file results.json may not be judged in fixture mode — "
+                            "the live record is not a fixture")
+    elif marker is not None:
+        problems.append("verification_mode 'live' beside a top-level `_fixture` marker — a live "
+                        "record is not a fixture")
+    return mode
+
+
+def _live_trajectory_problems(results, draws, props, source_path, notes):
+    """H-4e's ground truth (issue-0002): re-derive every LIVE record from its own trajectory.
+
+    For every scored record (the cold arm and the three hot arms of every draw) the record must
+    name the trajectory it was read from (`rec['traj'] = {file, sha256}`), the file must live in
+    the experiment's trajectory store and hash to that digest, the trajectory's own position
+    metadata must match where it is scored, and a FRESH run of the replay instrument on the
+    sealed snapshot must reproduce the record's exit, token, vector and failure_mode. Any
+    missing file, changed file, out-of-position trajectory or disagreement is returned as a
+    problem, which `evaluate` turns into exit 3 — never a verdict.
+
+    `meta.trajectory_root` is honored ONLY for a harness record that itself lives outside the
+    lab tree and points at a store outside the lab tree, so a lab record can never redirect its
+    own provenance; the override is reported in the notes when used.
+    """
+    problems = []
+    root = EXP / "trajectories"
+    override = (results.get("meta", {}) or {}).get("trajectory_root")
+    if override:
+        src = Path(source_path).resolve() if source_path is not None else None
+        ovp = Path(override).resolve()
+        if src is None or src.is_relative_to(LAB) or ovp.is_relative_to(LAB):
+            return [f"meta.trajectory_root={override!r} is honored only for a harness record "
+                    "outside the lab pointing at a store outside the lab — a lab record may not "
+                    "redirect its own provenance"]
+        root = ovp
+        notes.append(f"LIVE REPLAY: trajectories read from the harness root {root} (the results "
+                     f"file {src} is outside the lab)")
+
+    attempt = freeze_exp012.SNAPSHOTS[0].split("/", 1)[1]
+    checked = 0
+    for tid, block in sorted(draws.items()):
+        task_src = TASKS / tid / attempt
+        for i, draw in sorted(block.items()):
+            entries = [(f"draws.{i}.cold.{COLD_ARM}", draw["cold"][COLD_ARM], COLD_ARM, i)]
+            entries += [(f"draws.{i}.hot.{arm}", draw["hot"][arm], arm, i) for arm in HOT_ARMS]
+            for label, rec, arm, draw_no in entries:
+                if not isinstance(rec, dict):
+                    problems.append(f"tasks.{tid}.{label}: not an object")
+                    continue
+                tr = rec.get("traj")
+                if not isinstance(tr, dict) or not tr.get("file"):
+                    problems.append(f"tasks.{tid}.{label}: no trajectory provenance "
+                                    "(`traj.file`/`traj.sha256`) — a live record must name the "
+                                    "trajectory it was read from (H-4e)")
+                    continue
+                p = root / str(tr["file"])
+                if not p.exists():
+                    problems.append(f"tasks.{tid}.{label}: trajectory {tr['file']} not found "
+                                    f"under {root}")
+                    continue
+                digest = hashlib.sha256(p.read_bytes()).hexdigest()
+                if str(tr.get("sha256", "")).removeprefix("sha256:") != digest:
+                    problems.append(f"tasks.{tid}.{label}: trajectory {tr['file']} hashes to "
+                                    f"{digest[:12]}…, not the recorded digest — the file changed "
+                                    "after scoring")
+                    continue
+                traj = json.loads(p.read_text())
+                traj["_file"] = str(p)
+                pos = traj.get("exp012") or {}
+                if pos and (pos.get("arm") != arm or pos.get("draw") != draw_no):
+                    problems.append(f"tasks.{tid}.{label}: trajectory {tr['file']} says arm/draw "
+                                    f"{pos.get('arm')!r}/{pos.get('draw')!r} — it is being "
+                                    f"scored at {arm}/{draw_no}")
+                    continue
+                fresh = diag_exp012.replay(traj, task_src)
+                checked += 1
+                for field, got, want, what in (
+                        ("recorded_exit", fresh["replayed_exit"], rec.get("recorded_exit"),
+                         "exit"),
+                        ("recorded_vector", fresh["vector"], rec.get("recorded_vector"),
+                         "vector"),
+                        ("replayed_exit", fresh["replayed_exit"], rec.get("replayed_exit"),
+                         "copied replayed exit"),
+                        ("replayed_vector", fresh["vector"], rec.get("replayed_vector"),
+                         "copied replayed vector"),
+                        ("checker_token", fresh["replayed_token"], rec.get("checker_token"),
+                         "token"),
+                        ("failure_mode", fresh["failure_mode"], rec.get("failure_mode"),
+                         "failure mode")):
+                    if got != want:
+                        problems.append(f"tasks.{tid}.{label}: the fresh replay of "
+                                        f"{tr['file']} gives {field}={got!r} but the record's "
+                                        f"{what} is {want!r} — the record does not describe the "
+                                        "trajectory (H-4e)")
+                        break
+                if not fresh["replay_agrees"] or not fresh["token_agrees"]:
+                    problems.append(f"tasks.{tid}.{label}: trajectory {tr['file']} records exit "
+                                    f"{fresh['recorded_exit']!r}/token {fresh['recorded_token']!r} "
+                                    f"but replays to {fresh['replayed_exit']!r}/"
+                                    f"{fresh['replayed_token']!r}")
+    if not problems:
+        notes.append(f"LIVE REPLAY: {checked} trajectories re-derived from their own files on the "
+                     f"sealed snapshot and matched (exit, token, vector, failure_mode) at gate "
+                     "time — H-4e's ground truth, not the record's own copy of it")
+    return problems
+
+
 def a0_derivation(results, props):
     """Derive A-0 from the probe records (never read it from meta).
 
@@ -386,7 +527,7 @@ def _require_draws(results, admitted, problems):
     return want
 
 
-def evaluate(results):
+def evaluate(results, source_path=None):
     """Returns (gates, verdict, notes). gates = list of (id, passed, detail).
 
     May return verdict INCONCLUSIVE before evaluating H-1/H-2/H-4 (section 6 order:
@@ -396,6 +537,16 @@ def evaluate(results):
     _check_bar_constants()
     props = properties()
     notes, problems = [], []
+
+    # ---- the record's own declaration: live or fixture. A record that will not say which it
+    # is cannot be judged at all, so this precedes even A-0's early return (issue-0002). ----
+    mode = _verification_mode(results, source_path, problems)
+    if problems:
+        raise ValueError("; ".join(problems))
+    if mode == "fixture":
+        notes.append("FIXTURE MODE: this record is judged on internal coherence only — its "
+                     "copied replay fields are NOT re-derived from trajectories. The live record "
+                     "(results.json) may never be judged this way (issue-0002).")
 
     # ---- A-0: dual admission. Runs FIRST, gates everything. ----
     a0_state, a0_detail, a0_problems, admitted, parked = a0_derivation(results, props)
@@ -433,6 +584,13 @@ def evaluate(results):
                                     f"meta.a0_probes[{i}] — the probe block is the same run")
     if problems:
         raise ValueError("; ".join(problems))
+
+    # ---- H-4e's ground truth, in live mode: every record re-derived from its own trajectory
+    # file, on the sealed snapshot, at gate time (issue-0002). Any disagreement is exit 3. ----
+    if mode == "live":
+        trajectory_problems = _live_trajectory_problems(results, draws, props, source_path, notes)
+        if trajectory_problems:
+            raise ValueError("; ".join(trajectory_problems))
 
     n = want or max((max(d) for d in draws.values()), default=0)
     cold = {tid: [draws[tid][i]["cold"][COLD_ARM] for i in range(1, n + 1)] for tid in admitted}
@@ -504,7 +662,10 @@ def evaluate(results):
     h4e = not replay_bad
     gates.append(("H-4e replay consistency", h4e,
                   (f"replayed_exit == recorded_exit and replayed_vector == recorded_vector on "
-                   f"all {len(every)} trajectories (scripts/diag_exp012.py)")
+                   f"all {len(every)} trajectories (scripts/diag_exp012.py)"
+                   + (" — re-derived from the trajectory files at gate time in LIVE mode, where a "
+                      "disagreement is exit 3 (stronger than this clause)" if mode == "live" else
+                      " — fixture mode: internal coherence only, not re-derived"))
                   if h4e else f"replay disagrees on {len(replay_bad)} trajectory(s): "
                               f"{replay_bad[:8]}"))
     gates.append(("H-4f diversity (reported)", True,
@@ -634,7 +795,7 @@ def main():
     print(f"SEAL CHECK: INTACT ({'/'.join(freeze_exp012.SNAPSHOTS)} match FREEZE.json)")
 
     try:
-        gates, verdict, notes = evaluate(results)
+        gates, verdict, notes = evaluate(results, source_path=res_path)
     except (KeyError, TypeError, ValueError) as e:
         print(f"ERROR: results file unusable {type(e).__name__}: {e} "
               "(see results.template_012.json)")

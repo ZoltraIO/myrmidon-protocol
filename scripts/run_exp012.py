@@ -17,7 +17,11 @@ WHAT ONE DRAW IS (brief section 4.3). Four runs from ONE cold source on the froz
 
 The rho is EXTRACTED per draw from that draw's own cold run on the arm's own snapshot
 (brief section 5) -- never authored -- and is byte-identical across runs 1-3 (each record
-carries the same `handed_record_hash`).
+carries the same `handed_record_hash`). A draw whose cold source did not fail AT PROPERTY LEVEL
+(a COLLECTION error, a PASS, a CRASHED run) has nothing to extract: it carries the registered
+EMPTY record (`rho.applicable=False`, no properties, no assertion, the stable empty-payload
+hash) and its hot arms are handed nothing at all -- and it still scores (brief section 6.4).
+Issue-0001's regression is `--dry`'s collection-draw check, anchored to the real draw 2.
 
 WHAT IS REUSED, AND WHY THAT MATTERS. The solo arms and the single-pass colony arm run
 through the FROZEN plumbing itself (`run_exp011.run_a_debug` / `run_exp011.run_c_debug`,
@@ -32,10 +36,15 @@ BUDGET / HYGIENE. Frozen `xiaomi/mimo-v2.5` (AGENTS.md roster; the experiment ro
 workers, not Hermes Echo). Redacted rules (FAILURE.md and check/ withheld). /tmp worktrees,
 cwd outside frozen trees, 40 calls / $8 per run, 300 s call timeout, pre-registered stop-line
 $1.40 -- refused when reached. One counter file per (arm, draw): a resumed tick never
-re-spends a completed run. Nothing in EXP-007..011 is touched.
+re-spends a completed run. Every paid attempt is announced in an append-only spend ledger
+(`experiments/EXP-012/spend_ledger.jsonl`) BEFORE the lane key is read and closed when its
+record lands; an announced attempt that never closed blocks further live runs until its cost is
+recorded explicitly (issue-0004). Nothing in EXP-007..011 is touched.
 
 Usage:
   python3 scripts/run_exp012.py --status            # draws present, spend, next action
+  python3 scripts/run_exp012.py --spend             # the spend ledger (recorded/reconciled)
+  python3 scripts/run_exp012.py --reconcile-spend 0.0038 --note "<what happened>"
   python3 scripts/run_exp012.py --dry               # ZERO live calls: the whole record path
   python3 scripts/run_exp012.py --dispatch-check    # ZERO live calls: the arm/phase rule
   python3 scripts/run_exp012.py --react-check       # ZERO live calls: the reactivation rule
@@ -111,6 +120,7 @@ REACT_DECAY = E.INTER_ATTEMPT_DECAY   # one evaporation step on the re-opened re
 # MAX_ROUNDS cap (3) is never raised; this only bounds the new rule inside it.
 REACT_MAX_ROUNDS = 2
 DRY_RECEIPT = PROBES / "dry_verification.json"
+SPEND_LEDGER = EXP / "spend_ledger.jsonl"    # append-only (issue-0004)
 
 # The gate's own colours, read from the gate (one source of truth for the derived sets).
 BASELINE_FAIL, BASELINE_PASS, BASELINE_SHAPE = "FAIL", "PASS", "SHAPE_UNMET"
@@ -130,6 +140,14 @@ def _write_json(p, obj):
 
 def sha256_text(text):
     return "sha256:" + hashlib.sha256(text.encode()).hexdigest()
+
+
+# A draw whose own cold source did not fail AT PROPERTY LEVEL has no failure to extract: brief
+# section 5 extracts rho from the cold source's own property-level failure, and section 6.4 (as
+# written into the gate) says such a draw still carries a rho block -- the EMPTY record -- and
+# still scores in the primary cohort. The empty record's hash is the hash of the empty payload:
+# stable across draws, explicit, and never a stand-in for a record that was not extracted.
+EMPTY_RECORD_HASH = sha256_text("")
 
 
 def frozen_task_src(task_id=TASK_ID, attempt=ATTEMPT):
@@ -162,6 +180,15 @@ def load_traj(arm, draw):
     return _read_json(p)
 
 
+def traj_ref(arm, draw):
+    """The scored record's provenance (issue-0002): which file it was read from, and that file's
+    own digest at scoring time. The gate re-hashes the file and re-replays it; a record that does
+    not describe its trajectory is exit 3, never a verdict."""
+    p = traj_path(arm, draw)
+    return {"file": p.name, "sha256": "sha256:" + hashlib.sha256(p.read_bytes()).hexdigest(),
+            "arm": arm, "draw": draw}
+
+
 def admitted_draws():
     """The draws whose cold source exists (each draw is its own rho source)."""
     return [d for d in range(1, DRAWS_COHORT2 + 1) if have_traj(COLD_ARM, d)]
@@ -176,7 +203,8 @@ def admission_state():
     return bool(a.get("admitted")), a.get("detail", "")
 
 
-def cumulative_spend():
+def trajectory_spend():
+    """The sum of the completed records' own costs (the trajectories are the record)."""
     total = 0.0
     for arm in ARMS:
         for d in admitted_draws() if arm == COLD_ARM else range(1, DRAWS_COHORT2 + 1):
@@ -186,6 +214,172 @@ def cumulative_spend():
             total += float((t.get("usage") or {}).get("cost")
                            or (t.get("usage_total") or {}).get("cost") or 0.0)
     return total
+
+
+def record_cost_spend():
+    """The sum of the completed records' RECORDED cost (`record_012.cost_usd`).
+
+    That field is what the ledger copies, so the ledger and this sum must agree exactly; the raw
+    `usage.cost` sum (`trajectory_spend`) is the independent reading and may differ by the
+    recording site's rounding (each record stores its cost to 6 decimals)."""
+    total = 0.0
+    for arm in ARMS:
+        for d in admitted_draws() if arm == COLD_ARM else range(1, DRAWS_COHORT2 + 1):
+            if not have_traj(arm, d):
+                continue
+            total += float((load_traj(arm, d).get("record_012") or {}).get("cost_usd") or 0.0)
+    return total
+
+
+# ------------------------------------------------------------- the spend ledger ---
+# issue-0004: a paid attempt that dies before writing a trajectory leaves no cost anywhere the
+# stop-line can see. Every attempt is therefore announced in an APPEND-ONLY ledger before the
+# lane key is read, and closed when its record lands. An announced attempt that never closed is
+# an UNRECONCILED attempt: it blocks further live runs (conservatively) until its cost is
+# recorded explicitly. Nothing is ever folded into a trajectory's own cost.
+
+def _ledger_append(entry):
+    entry = dict(entry)
+    entry.setdefault("at", R.now_iso())
+    SPEND_LEDGER.parent.mkdir(parents=True, exist_ok=True)
+    with SPEND_LEDGER.open("a") as fh:
+        fh.write(json.dumps(entry, sort_keys=True) + "\n")
+    return entry
+
+
+def spend_ledger():
+    if not SPEND_LEDGER.exists():
+        return []
+    out = []
+    for i, line in enumerate(SPEND_LEDGER.read_text().splitlines(), 1):
+        if line.strip():
+            e = json.loads(line)
+            e["_line"] = i
+            out.append(e)
+    return out
+
+
+def ledger_totals():
+    """(recorded, reconciled, open_attempts, detail) from the append-only ledger."""
+    recorded = reconciled = 0.0
+    started, closed = {}, set()
+    for e in spend_ledger():
+        key = (e.get("arm"), e.get("draw"), int(e.get("attempt") or 1))
+        ev = e.get("event")
+        if ev == "attempt_started":
+            started.setdefault(key, e)
+        elif ev == "attempt_finished":
+            closed.add(key)
+            recorded += float(e.get("cost_usd") or 0.0)
+        elif ev == "reconciled":
+            reconciled += float(e.get("cost_usd") or 0.0)
+            for k in (e.get("resolves") or []):
+                closed.add(tuple(k))
+    open_ = sorted(k for k in started if k not in closed)
+    detail = (f"ledger: {len(spend_ledger())} entries, recorded ${recorded:.6f}, "
+              f"reconciled ${reconciled:.6f}, unreconciled attempts {len(open_)}"
+              + (f" {open_[:6]}" if open_ else ""))
+    return recorded, reconciled, open_, detail
+
+
+def cumulative_spend():
+    """The number the stop-line reads: recorded + reconciled, from the ledger (issue-0004).
+
+    The trajectories remain the record of what each completed run cost; the ledger is the record
+    of every attempt that touched the lane, including the ones that left no trajectory."""
+    recorded, reconciled, _open, _detail = ledger_totals()
+    if not spend_ledger():
+        return round(trajectory_spend(), 6)     # before the ledger existed: the records decide
+    return round(recorded + reconciled, 6)
+
+
+def unreconciled_block():
+    """Refuse a live run while any announced attempt has no recorded cost (issue-0004)."""
+    _rec, _recn, open_, detail = ledger_totals()
+    if open_:
+        raise SystemExit(
+            f"REFUSING a live run: {len(open_)} announced attempt(s) in the spend ledger never "
+            f"closed {open_[:4]} — they may have spent money the stop-line cannot see. Record "
+            "what they cost (or a conservative upper bound) before running again:\n"
+            "  python3 scripts/run_exp012.py --reconcile-spend <usd> "
+            '--note "<what happened>"\n'
+            f"  ({detail})")
+    return True
+
+
+def reconcile_spend(usd, note):
+    """Close the announced-but-unclosed attempts by recording their cost explicitly."""
+    recorded, reconciled, open_, detail = ledger_totals()
+    if not open_:
+        print(f"nothing to reconcile ({detail})")
+        return 0
+    e = _ledger_append({"event": "reconciled", "cost_usd": round(float(usd), 6),
+                        "note": note, "resolves": [list(k) for k in open_],
+                        "conservative": True})
+    print(json.dumps({"reconciled_usd": e["cost_usd"], "attempts": [list(k) for k in open_],
+                      "note": note, "now": {"recorded": round(recorded, 6),
+                                            "reconciled": round(reconciled + e["cost_usd"], 6),
+                                            "effective": round(recorded + reconciled
+                                                               + e["cost_usd"], 6)}}, indent=1))
+    return 0
+
+
+def spend_report():
+    recorded, reconciled, open_, detail = ledger_totals()
+    traj = trajectory_spend()
+    rec_cost = record_cost_spend()
+    n_fin = sum(1 for e in spend_ledger() if e.get("event") == "attempt_finished")
+    print(f"EXP-012 spend — stop-line ${STOP_LINE_USD:.2f} (brief section 9)")
+    print(f"  {detail}")
+    print(f"  completed records report ${rec_cost:.6f} (record_012.cost_usd, what the ledger "
+          f"copies); raw usage.cost sums to ${traj:.6f}")
+    print(f"  effective spend ${cumulative_spend():.6f}"
+          + ("" if not spend_ledger() else
+             f"  -> {cumulative_spend() / STOP_LINE_USD:.2%} of the stop-line"))
+    if spend_ledger() and abs(rec_cost - recorded) > 1e-9:
+        print(f"  ! the ledger's recorded sum (${recorded:.6f}) disagrees with the records' own "
+              f"reported cost (${rec_cost:.6f}) — one of the two is wrong and the next tick must "
+              "say which")
+    elif spend_ledger() and abs(traj - rec_cost) > 1e-6 * max(1, n_fin):
+        print(f"  ! raw usage.cost (${traj:.6f}) is more than the recording rounding away from "
+              f"the recorded cost (${rec_cost:.6f})")
+    for e in spend_ledger():
+        if e.get("event") == "reconciled":
+            print(f"  reconciled line {e['_line']}: ${e.get('cost_usd')} — {e.get('note')}")
+    return 0
+
+
+def backfill_ledger(note):
+    """ONE-TIME: write the phase-A history into the ledger. Refuses on a non-empty ledger.
+
+    The five completed cold draws get their `attempt_finished` entry from their own recorded
+    cost, and every attempt their counters announce beyond the one that produced a trajectory is
+    announced here as an open attempt (to be reconciled explicitly, never guessed into a
+    trajectory)."""
+    if SPEND_LEDGER.exists() and SPEND_LEDGER.read_text().strip():
+        raise SystemExit("the spend ledger already has entries; it is append-only and is never "
+                         "rebuilt")
+    n = 0
+    for d in range(1, PROBE_DRAWS + 1):
+        ctr = counter_path(COLD_ARM, d)
+        if not ctr.exists() or not have_traj(COLD_ARM, d):
+            continue
+        c = _read_json(ctr)
+        rec = load_traj(COLD_ARM, d)["record_012"]
+        attempts = int(c.get("attempts", 1))
+        for a in range(1, attempts):
+            _ledger_append({"event": "attempt_started", "arm": COLD_ARM, "draw": d,
+                            "attempt": a, "model": MODEL, "lane": LANE, "backfilled": True,
+                            "source": f"counters/{COLD_ARM}-draw{d:02d}.json (attempts={attempts})",
+                            "note": note})
+        _ledger_append({"event": "attempt_finished", "arm": COLD_ARM, "draw": d,
+                        "attempt": attempts, "cost_usd": rec["cost_usd"],
+                        "tool_calls": rec["tool_calls"], "checker_exit": rec["checker_exit"],
+                        "trajectory": traj_name(COLD_ARM, d), "backfilled": True, "note": note})
+        n += 1
+    print(json.dumps({"backfilled_runs": n, "ledger": str(SPEND_LEDGER.relative_to(LAB)),
+                      "open_after": ledger_totals()[2]}, indent=1))
+    return 0
 
 
 # --------------------------------------------- the frozen runners, redirected ---
@@ -329,9 +523,12 @@ def hot_hill_header(form_label, task_id, inherited_txt=""):
 def extract_rho(draw, task_src, regions):
     """Brief section 5: rho is extracted from the draw's OWN cold run, nothing authored.
 
-    Returns the rho block, the player-facing record and its hash. The property vector is the
-    cold source's own failing vector, in spec order, rendered as pytest node ids -- the same
-    vector the gate independently recomputes from the cold record.
+    Returns (rho, record). The property vector is the cold source's own failing vector, in spec
+    order, rendered as pytest node ids -- the same vector the gate independently recomputes from
+    the cold record. A cold source that did not fail at PROPERTY level (a COLLECTION error, a
+    PASS, a CRASHED run) has nothing to extract: the draw carries the registered EMPTY record
+    (rho.applicable=False, empty properties/assertion, the stable empty-payload hash) and the hot
+    arms run with record=None -- no reason handed. The draw still scores (brief section 6.4).
     """
     cold = load_traj(COLD_ARM, draw)
     rec = cold.get("record_012")
@@ -339,9 +536,11 @@ def extract_rho(draw, task_src, regions):
         raise RuntimeError(f"draw {draw}: the cold source carries no record (run the arm's "
                            "record step before handing anything)")
     if rec["failure_mode"] != "PROPERTY":
-        raise RuntimeError(f"draw {draw}: the cold source's failure_mode is "
-                           f"{rec['failure_mode']!r} — section 5 hands a record only from a "
-                           "PROPERTY-level cold failure")
+        rho = {"applicable": False, "properties": [], "assertion": "",
+               "sentinel_absent": True, "handed_record_hash": EMPTY_RECORD_HASH,
+               "basis": f"cold source failure_mode={rec['failure_mode']!r} — no property-level "
+                        "failure to extract (brief sections 5 and 6.4; EMPTY record)"}
+        return rho, None
     props = D.properties(task_src)
     failing = [p for p in props if not rec["recorded_vector"][p]]
     rho_props = [f"{SPEC_REL}::{p}" for p in failing]
@@ -350,7 +549,8 @@ def extract_rho(draw, task_src, regions):
         raise RuntimeError(f"draw {draw}: no assertion line recovered from the cold source's "
                            "own checker output (brief section 5 requires one)")
     rho = {"applicable": True, "properties": rho_props, "assertion": assertion,
-           "sentinel_absent": True, "handed_record_hash": None}
+           "sentinel_absent": True, "handed_record_hash": None,
+           "basis": "cold source PROPERTY-level failure, extracted from its own vector"}
     payload = E.check_no_trap(
         "FAILING REQUIREMENT (extracted from this draw's cold source — its own checker run "
         "on this same snapshot; nothing authored):\n"
@@ -555,6 +755,60 @@ def dispatch_check():
           "hot-arm cases accepted in phase; 5 structurally invalid invocations, both hot-arm "
           "clauses and the cohort-2 gate rejected out of phase.")
     return 0 if not bad else 1
+
+
+def collection_draw_check():
+    """Issue-0001's regression, $0.00 and offline: the real COLLECTION cold source (draw 2 of
+    phase A) must be dispatchable and must build the registered EMPTY record with no model call,
+    while a PROPERTY-level draw must still build a non-empty one. Anchored to the RECORDED
+    phase-A trajectories, so it cannot pass on a shape the lab has never seen."""
+    bad = []
+    tmp = Path(tempfile.mkdtemp(prefix="exp012-collection-draw-"))
+    try:
+        ctr = tmp / "counters"
+        ctr.mkdir()
+        for d in (1, 2):
+            shutil.copyfile(traj_path(COLD_ARM, d), tmp / traj_name(COLD_ARM, d))
+        saved = (globals()["TRAJ"], globals()["CTR"])
+        globals()["TRAJ"], globals()["CTR"] = tmp, ctr
+        try:
+            task_src = frozen_task_src()
+            regions = E.regions_of(task_src)
+            mode2 = _read_json(tmp / traj_name(COLD_ARM, 2))["record_012"]["failure_mode"]
+            if mode2 != "COLLECTION":
+                bad.append(f"draw 2's recorded cold source is {mode2!r}, not COLLECTION — the "
+                           "regression is no longer anchored to a real collection error")
+            rho2, rec2 = extract_rho(2, task_src, regions)
+            ok2, why2 = arm_ok("A_R1", 2, live=False, cold_exists=True, admitted=True)
+            rho1, rec1 = extract_rho(1, task_src, regions)
+        finally:
+            globals()["TRAJ"], globals()["CTR"] = saved
+        want2 = {"applicable": False, "properties": [], "assertion": "",
+                 "sentinel_absent": True, "handed_record_hash": EMPTY_RECORD_HASH}
+        got2 = {k: rho2.get(k) for k in want2}
+        if got2 != want2:
+            bad.append(f"the COLLECTION draw's rho is {got2!r}, not the registered EMPTY record "
+                       f"{want2!r}")
+        if rec2 is not None:
+            bad.append("the COLLECTION draw handed a record (it must hand nothing)")
+        if not ok2:
+            bad.append(f"the COLLECTION draw's hot arm is not dispatchable: {why2}")
+        if not rho1.get("applicable") or not rho1.get("properties") or rec1 is None:
+            bad.append(f"the PROPERTY-level draw no longer builds a record (rho1={rho1!r})")
+        if EMPTY_RECORD_HASH != sha256_text(""):
+            bad.append("the empty record's hash is not the empty payload's hash")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    if bad:
+        print("COLLECTION DRAW CHECK: FAILED")
+        for b in bad:
+            print("  ! " + b)
+        return 1
+    print("COLLECTION DRAW CHECK: OK — draw 2 (a recorded COLLECTION cold source) dispatches its "
+          "hot arms and carries the EMPTY record (rho.applicable=False, no properties, no "
+          "assertion, the stable empty-payload hash); draw 1 still builds a PROPERTY-level record; "
+          "zero model calls, no key read, no network.")
+    return 0
 
 
 def run_solo(task_id, attempt, arm, key, keyname, task_src, record, out_suffix=None,
@@ -1181,6 +1435,7 @@ def run_arm(arm, draw):
     if not ok:
         raise SystemExit(f"dispatch refused: {why}")
     require_dry_ok()
+    unreconciled_block()
     spent = cumulative_spend()
     if spent >= STOP_LINE_USD:
         raise SystemExit(f"REFUSING a live run: cumulative spend ${spent:.4f} has reached the "
@@ -1204,6 +1459,13 @@ def run_arm(arm, draw):
               "model": MODEL, "lane": LANE, "snapshot": SNAPSHOT,
               "spent_before_usd": round(spent, 6)})
     _write_json(ctr, c)
+    # issue-0004: the attempt is announced in the append-only ledger BEFORE the lane key is read,
+    # so an attempt that dies without writing a trajectory still leaves a trace the stop-line can
+    # see (and that must be reconciled before the next live call).
+    _ledger_append({"event": "attempt_started", "arm": arm, "draw": draw,
+                    "attempt": int(c.get("attempts", 1)), "model": MODEL, "lane": LANE,
+                    "snapshot": SNAPSHOT, "spent_before_usd": round(spent, 6),
+                    "counter": str(ctr.relative_to(LAB))})
 
     key, keyname = E.load_lane_key()
     task_src = frozen_task_src()
@@ -1214,9 +1476,15 @@ def run_arm(arm, draw):
     if arm != COLD_ARM:
         cold = load_traj(COLD_ARM, draw)
         rho, record = extract_rho(draw, task_src, regions)
-        print(f"HANDED RECORD draw {draw}: form={record['form']} "
-              f"rho={rho['properties']} payload_chars={record['payload_chars']} "
-              f"hash={rho['handed_record_hash'][:20]}…", flush=True)
+        if record is None:
+            print(f"HANDED RECORD draw {draw}: NONE — the cold source's failure_mode is "
+                  f"{cold['record_012']['failure_mode']!r} (no property-level failure to "
+                  f"extract); the registered EMPTY record is recorded, not handed "
+                  f"({rho['handed_record_hash'][:20]}…).", flush=True)
+        else:
+            print(f"HANDED RECORD draw {draw}: form={record['form']} "
+                  f"rho={rho['properties']} payload_chars={record['payload_chars']} "
+                  f"hash={rho['handed_record_hash'][:20]}…", flush=True)
         if arm in COLONY_ARMS:
             seed = seed_hill(draw, cold["content"], regions, task_src)
             inherited = seed["trails"]
@@ -1255,7 +1523,19 @@ def run_arm(arm, draw):
     t["exp012"] = {"snapshot": SNAPSHOT, "brief": "experiments/EXP-012/brief.md (2026-09-12)",
                    "arm": arm, "draw": draw, "kind": KIND[arm],
                    "reactivation": bool(arm == REACT), "record_form": RECORD_FORM,
-                   "seeded_hill": seed, "rho": (None if record is None else record["rho"])}
+                   "seeded_hill": seed,
+                   # the draw's own rho block as it stood when this hot arm ran (the empty record
+                   # for a draw whose cold source did not fail at PROPERTY level) -- the source
+                   # results.json reads, so the record is EVIDENCE at the recording site, never
+                   # re-derived or injected by the scorer.
+                   "rho": (None if arm == COLD_ARM else rho),
+                   # what this arm was actually handed, as it was handed: null means no record
+                   # was handed at all (the EMPTY-record draws).
+                   "handed_record": (None if arm == COLD_ARM or record is None else
+                                     {"hash": rho["handed_record_hash"], "form": record["form"],
+                                      "applicable": rho["applicable"],
+                                      "properties": list(rho["properties"]),
+                                      "payload_chars": record["payload_chars"]})}
     _write_json(dst, t)
 
     rec = derive_record(dst, task_src, write_into=dst)
@@ -1266,13 +1546,18 @@ def run_arm(arm, draw):
               "tool_calls": rec["tool_calls"], "rounds": rec["rounds"],
               "wall_clock_s": rec["wall_clock_s"]})
     _write_json(ctr, c)
+    _ledger_append({"event": "attempt_finished", "arm": arm, "draw": draw,
+                    "attempt": int(c.get("attempts", 1)), "cost_usd": rec["cost_usd"],
+                    "tool_calls": rec["tool_calls"], "checker_exit": rc,
+                    "checker_state": rec["checker_state"], "failure_mode": rec["failure_mode"],
+                    "conversion": rec["conversion"], "trajectory": dst.name})
     assert_seed_identical(draw)
     print(f"RECORDED {dst.name}: state={rec['checker_state']} mode={rec['failure_mode']} "
           f"conversion={rec['conversion']} failing={rec['failing_properties']} "
           f"replay_agrees={rec['replay_agrees']} cost=${rec['cost_usd']:.6f} "
           f"calls={rec['tool_calls']} rounds={rec['rounds']}", flush=True)
-    print(f"SPEND so far: ${cumulative_spend():.6f} of the ${STOP_LINE_USD:.2f} stop-line; "
-          f"next: python3 scripts/run_exp012.py --status", flush=True)
+    print(f"SPEND so far: ${cumulative_spend():.6f} of the ${STOP_LINE_USD:.2f} stop-line "
+          f"({ledger_totals()[3]}); next: python3 scripts/run_exp012.py --status", flush=True)
     return rc
 
 
@@ -1340,7 +1625,7 @@ def admission(write=True):
 
 # ------------------------------------------------------------------------ scoring ---
 
-def score(cohort="primary"):
+def score(cohort="primary", out_path=None):
     res = _read_json(EXP / "results.template_012.json")
     res.pop("_comment", None)
     props = D.properties(frozen_task_src())
@@ -1349,6 +1634,10 @@ def score(cohort="primary"):
     admitted, baseline, detail = derive_baseline(probes)
     res["meta"].update({
         "date": str(date.today()), "runner": RUNNER_NAME + f" (lane {LANE} / {MODEL})",
+        # issue-0002: a live record DECLARES itself live, and every scored record below carries
+        # its trajectory provenance. The gate re-hashes and re-replays each one; fixture mode is
+        # not available to this file.
+        "verification_mode": "live",
         "cohort": cohort, "n_draws": n_want, "snapshot": SNAPSHOT,
         "core_property": CORE_PROPERTY, "cold_baseline": {TASK_ID: baseline},
         "a0_probes": probes, "admitted_tasks": [TASK_ID] if admitted else [],
@@ -1363,12 +1652,53 @@ def score(cohort="primary"):
     draws = {}
     for d in range(1, n_want + 1):
         cold_rec = load_traj(COLD_ARM, d)["record_012"]
-        rho = load_traj(COLD_ARM, d)["exp012"]["rho"] if cold_rec["failure_mode"] == "PROPERTY" \
-            else {"applicable": False, "properties": [], "assertion": "",
-                  "sentinel_absent": True, "handed_record_hash": None}
-        if rho.get("handed_record_hash") is None:
-            rho = {"applicable": False, "properties": [], "assertion": "",
-                   "sentinel_absent": True, "handed_record_hash": "sha256:" + "0" * 64}
+        # The draw's rho block is read from the HOT arms' own trajectories (what they were handed,
+        # recorded at the recording site) and checked here; the scorer never authors it. For a
+        # draw whose cold source did not fail at PROPERTY level the register is the EMPTY record
+        # (brief sections 5 and 6.4) and no record was handed at all.
+        blocks, handed = {}, {}
+        for arm in HOT_ARMS:
+            t_arm = load_traj(arm, d)
+            r = (t_arm.get("exp012") or {}).get("rho")
+            if not isinstance(r, dict):
+                raise RuntimeError(f"cannot score draw {d}: {arm}'s trajectory records no rho "
+                                   "block — the draw's record is evidence at the recording site, "
+                                   "never injected by the scorer")
+            blocks[arm] = {k: r.get(k) for k in
+                           ("applicable", "properties", "assertion", "sentinel_absent",
+                            "handed_record_hash")}
+            handed[arm] = (t_arm.get("exp012") or {}).get("handed_record")
+        if len({json.dumps(v, sort_keys=True) for v in blocks.values()}) != 1:
+            raise RuntimeError(f"cannot score draw {d}: the rho block differs between the hot "
+                               f"arms { {a: blocks[a]['handed_record_hash'] for a in blocks} } — "
+                               "one draw, one record (brief section 4.3)")
+        rho = blocks[HOT_ARMS[0]]
+        mode = cold_rec["failure_mode"]
+        expected = ([f"{SPEC_REL}::{p}" for p in props if not cold_rec["recorded_vector"][p]]
+                    if mode == "PROPERTY" else [])
+        if list(rho["properties"]) != expected or bool(rho["applicable"]) != (mode == "PROPERTY"):
+            raise RuntimeError(f"cannot score draw {d}: the recorded rho "
+                               f"{rho['properties']!r} (applicable={rho['applicable']}) is not "
+                               f"this draw's own cold failure vector {expected!r} "
+                               "(brief section 5: extracted, never authored)")
+        if mode == "PROPERTY":
+            h = rho["handed_record_hash"]
+            if not isinstance(h, str) or not h.startswith("sha256:") or h == EMPTY_RECORD_HASH:
+                raise RuntimeError(f"cannot score draw {d}: a PROPERTY-level draw's rho must "
+                                   f"carry its own record hash, got {h!r} "
+                                   "(the EMPTY record's hash is not a record)")
+            for arm in HOT_ARMS:
+                hr = handed[arm]
+                if not isinstance(hr, dict) or hr.get("hash") != rho["handed_record_hash"]:
+                    raise RuntimeError(f"cannot score draw {d}: {arm} records the handed record "
+                                       f"as {hr!r} but the draw's rho hash is "
+                                       f"{rho['handed_record_hash']} (brief sections 4.3/5)")
+        else:
+            for arm in HOT_ARMS:
+                if handed[arm] is not None:
+                    raise RuntimeError(f"cannot score draw {d}: {arm} records a handed record on "
+                                       "a draw whose cold source rendered no property-level "
+                                       f"failure (mode={mode!r}) — the record must be EMPTY")
         hot = {}
         for arm in HOT_ARMS:
             rec = load_traj(arm, d)["record_012"]
@@ -1380,20 +1710,33 @@ def score(cohort="primary"):
                 "unsupported_completions", "diversity", "unemitted_claims",
                 "unemitted_reclaims")}
             out["handed_record_hash"] = rho["handed_record_hash"]
+            # issue-0002: the record names the trajectory it was read from, and the file's own
+            # digest. The gate re-hashes the file and RE-REPLAYS it at verdict time; the copied
+            # replay fields above are a cross-check, never the proof.
+            out["traj"] = traj_ref(arm, d)
             hot[arm] = out
         draws[str(d)] = {"rho": rho,
-                         "cold": {COLD_ARM: {k: cold_rec[k] for k in (
-                             "checker_state", "checker_token", "checker_exit", "success",
-                             "conversion", "failure_mode", "recorded_exit",
-                             "recorded_vector", "replayed_exit", "replayed_vector",
-                             "cost_usd", "tool_calls", "rounds", "wall_clock_s",
-                             "useful_artifacts_per_s", "reasoning_coverage", "duplication",
-                             "unsupported_completions", "diversity", "unemitted_claims",
-                             "unemitted_reclaims")}},
+                         "cold": {COLD_ARM: dict(
+                             {k: cold_rec[k] for k in (
+                                 "checker_state", "checker_token", "checker_exit", "success",
+                                 "conversion", "failure_mode", "recorded_exit",
+                                 "recorded_vector", "replayed_exit", "replayed_vector",
+                                 "cost_usd", "tool_calls", "rounds", "wall_clock_s",
+                                 "useful_artifacts_per_s", "reasoning_coverage", "duplication",
+                                 "unsupported_completions", "diversity", "unemitted_claims",
+                                 "unemitted_reclaims")},
+                             traj=traj_ref(COLD_ARM, d))},
                          "hot": hot}
     res["tasks"] = {TASK_ID: {"draws": draws}}
-    spend = cumulative_spend()
-    res["meta"]["cumulative_spend_usd"] = round(spend, 6)
+    recorded, reconciled, open_attempts, ledger_detail = ledger_totals()
+    res["meta"]["cumulative_spend_usd"] = round(cumulative_spend(), 6)
+    # issue-0004: recorded and reconciled spend are reported SEPARATELY; an announced attempt
+    # whose cost was never recorded is named here, never folded into a trajectory's own cost.
+    res["meta"]["recorded_spend_usd"] = round(recorded, 6)
+    res["meta"]["reconciled_spend_usd"] = round(reconciled, 6)
+    res["meta"]["unreconciled_open_attempts"] = open_attempts
+    res["meta"]["spend_ledger"] = "experiments/EXP-012/spend_ledger.jsonl (append-only)"
+    res["meta"]["spend_detail"] = ledger_detail
     res["_comment"] = (
         "EXP-012 results.json (LIVE). Every value read from experiments/EXP-012/trajectories/"
         "*.json, where it was recorded at the recording site by scripts/run_exp012.py: the "
@@ -1405,7 +1748,7 @@ def score(cohort="primary"):
         "passes test_iii_transient_failure_still_commits_once); 'success' stays the unchanged "
         "solve rule (checker exit 0). H-4e re-derives every trajectory independently at gate "
         "time and parks on any disagreement.")
-    _write_json(EXP / "results.json", res)
+    _write_json(Path(out_path) if out_path else (EXP / "results.json"), res)
     print(json.dumps({"cohort": cohort, "n_draws": n_want, "cold_baseline": baseline,
                       "admitted": admitted, "cumulative_spend_usd": res["meta"]
                       ["cumulative_spend_usd"], "a0_detail": detail}, indent=1))
@@ -1424,7 +1767,8 @@ def status():
     print(f"  A-0: {admitted} ({detail or 'not rendered'})")
     print(f"  dry receipt: {'OK' if DRY_RECEIPT.exists() else 'MISSING'} "
           f"({DRY_RECEIPT.relative_to(LAB)})")
-    print(f"  spend so far: ${cumulative_spend():.6f}")
+    print(f"  spend so far: ${cumulative_spend():.6f} of the ${STOP_LINE_USD:.2f} stop-line "
+          f"— {ledger_totals()[3]}")
     nxt = []
     colds = admitted_draws()
     if len(colds) < PROBE_DRAWS:
@@ -1462,6 +1806,16 @@ def _gate_exit(results_path):
         return G.main()
     finally:
         sys.argv = saved
+
+
+def _gate_run(results_path):
+    """(exit code, captured output) for the pre-registered gate on one record."""
+    import contextlib
+    import io
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = _gate_exit(results_path)
+    return rc, buf.getvalue()
 
 
 def dry():
@@ -1550,12 +1904,73 @@ def dry():
     if rc != 0:
         problems.append("the copied colony loop is not equivalent to the frozen runner")
 
+    # 5c. the spend ledger (issue-0004): append-only, and its recorded sum must equal the
+    #     completed records' own costs. A ledger that disagrees with the record files is a
+    #     finding to be named, not a rounding difference to be smoothed.
+    recorded_l, reconciled_l, open_l, detail_l = ledger_totals()
+    traj_l = trajectory_spend()
+    rec_cost_l = record_cost_spend()
+    n_fin_l = sum(1 for e in spend_ledger() if e.get("event") == "attempt_finished")
+    if not spend_ledger():
+        problems.append("no spend ledger exists — every paid attempt must be announced before "
+                        "the lane key is read (issue-0004)")
+    elif abs(recorded_l - rec_cost_l) > 1e-9:
+        problems.append(f"the spend ledger's recorded sum ${recorded_l:.6f} disagrees with the "
+                        f"records' own reported cost ${rec_cost_l:.6f}")
+    elif abs(traj_l - rec_cost_l) > 1e-6 * max(1, n_fin_l):
+        problems.append(f"raw usage.cost ${traj_l:.6f} is further from the recorded cost "
+                        f"${rec_cost_l:.6f} than the recording rounding allows")
+    else:
+        note(f"spend ledger: {detail_l}; the completed records report ${rec_cost_l:.6f} "
+             f"(raw usage.cost ${traj_l:.6f}) — agrees")
+
+    # 5d. the unreconciled-attempt block, as a truth table on a /tmp ledger (issue-0004)
+    _saved_ledger = globals()["SPEND_LEDGER"]
+    _tmp_led = Path(tempfile.mkdtemp(prefix="exp012-ledger-"))
+    _tmp_file = _tmp_led / "spend.jsonl"
+    try:
+        globals()["SPEND_LEDGER"] = _tmp_file
+        _ledger_append({"event": "attempt_started", "arm": "A_cold", "draw": 1, "attempt": 1})
+        try:
+            unreconciled_block()
+            problems.append("an announced attempt with no cost did not block a live run")
+        except SystemExit:
+            pass
+        _ledger_append({"event": "attempt_finished", "arm": "A_cold", "draw": 1, "attempt": 1,
+                        "cost_usd": 0.5})
+        if abs(cumulative_spend() - 0.5) > 1e-9:
+            problems.append(f"the ledger's effective spend is {cumulative_spend()}, expected 0.5")
+        _ledger_append({"event": "attempt_started", "arm": "A_cold", "draw": 2, "attempt": 1})
+        try:
+            unreconciled_block()
+            problems.append("a second announced attempt did not block a live run")
+        except SystemExit:
+            pass
+        reconcile_spend(0.25, "dry self-test (not lab spend)")
+        if abs(cumulative_spend() - 0.75) > 1e-9:
+            problems.append(f"after reconciliation the effective spend is {cumulative_spend()}, "
+                            "expected 0.75")
+        unreconciled_block()
+        note("spend ledger self-test: an announced attempt blocks live runs until its cost is "
+             "recorded, and recorded + reconciled is what the stop-line reads")
+    finally:
+        globals()["SPEND_LEDGER"] = _saved_ledger
+        shutil.rmtree(_tmp_led, ignore_errors=True)
+
     # 6. the dispatch rule, offline
     rc = dispatch_check()
     note(f"dispatch rule self-test: {'OK' if rc == 0 else 'FAILED'} (in-phase accepted, "
          "out-of-phase rejected)")
     if rc != 0:
         problems.append("the dispatch rule's offline self-test failed")
+
+    # 6b. the COLLECTION draw's record path (issue-0001's regression): a cold source that did not
+    #     fail at PROPERTY level must still dispatch and must carry the registered EMPTY record.
+    rc = collection_draw_check()
+    note(f"COLLECTION draw (issue-0001 regression): {'OK' if rc == 0 else 'FAILED'} "
+         "(the EMPTY record is built, dispatchable and stable; a PROPERTY draw still builds one)")
+    if rc != 0:
+        problems.append("the COLLECTION draw's record path failed (issue-0001's regression)")
 
     # 7. THE RECORD PATH on /tmp fixtures: real recorded emissions, a /tmp snapshot copy,
     #    the runner's own producer, and the pre-registered gate reading the result.
@@ -1641,6 +2056,9 @@ def dry():
                                "run_exp012.py --dry; NOT a live record, no draw scored)"),
                   "meta": {"date": str(date.today()), "model": MODEL + " (fixture)",
                            "runner": RUNNER_NAME + " (dry fixture)", "cohort": "primary",
+                           # issue-0002: this record is a FIXTURE and says so; 7b below turns the
+                           # same record into a live one and re-runs the gate on it.
+                           "verification_mode": "fixture",
                            "n_draws": DRAWS_PRIMARY, "snapshot": SNAPSHOT,
                            "core_property": CORE_PROPERTY,
                            "cold_baseline": {TASK_ID: baseline}, "a0_probes": probes,
@@ -1666,6 +2084,60 @@ def dry():
         if _gate_exit(p2) != 3:
             problems.append("the gate did not refuse a corrupted record (the schema must bite)")
         note("a corrupted copy of the same record is refused (exit 3) — the schema bites")
+
+        # 7b. issue-0002's regression, end to end and at $0.00. In LIVE mode the gate does not
+        #     trust the copied replay fields it is handed: every record must name its trajectory,
+        #     hash to it, and be RE-REPLAYED on the sealed snapshot at gate time. Three
+        #     statements: the replay stage accepts a truthful live record (one draw, 4 replays);
+        #     a record with no trajectory provenance is refused; and the issue's own forgery (a
+        #     self-consistent vector + conversion that no trajectory supports) is exit 3, not a
+        #     verdict.
+        import importlib.util as _ilu
+        _spec = _ilu.spec_from_file_location("benchmark_gate_012", EXP / "benchmark_gate_012.py")
+        G = _ilu.module_from_spec(_spec)
+        _spec.loader.exec_module(G)
+        props_g = G.properties()
+        live = json.loads(json.dumps(fx_res))
+        live.pop("_fixture", None)
+        live["meta"]["verification_mode"] = "live"
+        live["meta"]["trajectory_root"] = str(fxtraj)
+        for _d in live["tasks"][TASK_ID]["draws"].values():
+            for _arm in ARMS:
+                _blk = _d["cold"][COLD_ARM] if _arm == COLD_ARM else _d["hot"][_arm]
+                _f = fxtraj / f"fx-{_arm}.json"
+                _blk["traj"] = {"file": _f.name,
+                                "sha256": "sha256:" + hashlib.sha256(_f.read_bytes()).hexdigest()}
+        _src = str(fx / "results_live.json")
+        _d1 = live["tasks"][TASK_ID]["draws"]["1"]
+        _slice = G._live_trajectory_problems(live, {TASK_ID: {1: _d1}}, props_g, _src, [])
+        if _slice:
+            problems.append(f"the replay stage refused a truthful live record: {_slice[:2]}")
+        _miss = json.loads(json.dumps(live))
+        _miss["tasks"][TASK_ID]["draws"]["3"]["hot"][TREATMENT].pop("traj")
+        _miss_probs = G._live_trajectory_problems(
+            _miss, {TASK_ID: {3: _miss["tasks"][TASK_ID]["draws"]["3"]}}, props_g, _src, [])
+        if not any("no trajectory provenance" in _p for _p in _miss_probs):
+            problems.append("a live record carrying no trajectory provenance was accepted")
+        note("live-mode replay stage: a truthful record passes it (one draw re-derived from its "
+             "own file); a record with no trajectory provenance is refused")
+        forged = json.loads(json.dumps(live))
+        _rec = forged["tasks"][TASK_ID]["draws"]["4"]["hot"][TREATMENT]
+        _allpass = {_p: True for _p in props_g}
+        _rec.update({"checker_state": "PASS", "checker_token": "J01A2-PASS", "checker_exit": 0,
+                     "recorded_exit": 0, "replayed_exit": 0, "recorded_vector": dict(_allpass),
+                     "replayed_vector": dict(_allpass), "conversion": 1, "success": 1,
+                     "failure_mode": None})
+        p3 = fx / "results_live_forged.json"
+        _write_json(p3, forged)
+        rc3, out3 = _gate_run(p3)
+        if rc3 != 3:
+            problems.append(f"the gate judged a forged LIVE record (exit {rc3}, expected 3, "
+                            "issue-0002)")
+        elif "does not describe the trajectory" not in out3:
+            problems.append("the forged live record was refused, but not by the replay stage")
+        note(f"issue-0002's forgery, reproduced exactly (both replay fields moved together and "
+             f"conversion set to 1, on a record whose trajectory does not support it): exit={rc3} "
+             "— refused by the gate's own re-replay, not judged")
     finally:
         shutil.rmtree(fx, ignore_errors=True)
 
@@ -1702,6 +2174,15 @@ def main():
         return react_check()
     if args[0] == "--admission":
         return admission()
+    if args[0] == "--spend":
+        return spend_report()
+    if args[0] == "--reconcile-spend":
+        if len(args) < 2:
+            raise SystemExit("usage: --reconcile-spend <usd> [--note \"<what happened>\"]")
+        note = args[3] if len(args) > 3 and args[2] == "--note" else ""
+        return reconcile_spend(args[1], note)
+    if args[0] == "--backfill-ledger":
+        return backfill_ledger(args[1] if len(args) > 1 else "phase-A backfill")
     if args[0] == "--status":
         return status()
     if args[0] == "--score":
