@@ -1194,7 +1194,7 @@ def record_report(task_id):
     return 0
 
 
-def probe5(task_id, n=5):
+def probe5(task_id, n=5, plan_only=False):
     """AMEND-001 (2026-09-12, declared before the first paid call): run the cold
     solo N times and record every outcome.
 
@@ -1207,14 +1207,47 @@ def probe5(task_id, n=5):
     the >=3/5 rule is the pre-registered criterion (HYP-015 section 3).
     """
     assert task_id in TASK_IDS, f"unknown task {task_id}"
+    canonical = traj_path("A", task_id, "attempt-1")
+    have_canonical = canonical.exists()
+    if plan_only:  # zero spend: print exactly what a real run would do
+        print(json.dumps({
+            "task": task_id, "n": n,
+            "canonical_attempt_1_exists": have_canonical,
+            "replicate_1_action": ("record from the existing file, do NOT re-run"
+                                   if have_canonical else "RUN (writes canonical attempt-1)"),
+            "replicates_that_would_run": list(range(1 if not have_canonical else 2, n + 1)),
+            "est_cost_usd": round((n - (1 if have_canonical else 0)) * 0.0021, 4),
+            "a0_criterion": "unchanged; replicate 1 (canonical) is the gate's input",
+        }, indent=1))
+        return 0
     key, keyname = load_lane_key()
     task_src = frozen_task_src(task_id, "attempt-1")
     out = {"task": task_id, "amendment": "AMEND-001", "model": MODEL, "lane": LANE,
            "purpose": "cold-baseline reliability evidence (Echo add. 3); "
                       "does NOT change EXP-011's pre-registered A-0 rule",
            "n": n, "replicates": []}
+    # EVIDENCE PRESERVATION: if the canonical attempt-1 cold probe already exists
+    # (one was run and committed by a concurrent lab tick on 2026-09-12), it IS
+    # replicate 1 and must NOT be overwritten. It is recorded from the file as-is
+    # and the remaining replicates are run fresh. Re-running it would destroy a
+    # recorded A-0 artifact — allowed only via probe5_force(task_id).
+    canonical = traj_path("A", task_id, "attempt-1")
     fails = 0
-    for k in range(1, n + 1):
+    first = 1
+    if have_canonical:
+        d0 = json.loads(canonical.read_text())
+        rc0 = _exit_code(d0)
+        out["replicates"].append({
+            "replicate": 1, "out_suffix": "(existing canonical attempt-1 — recorded, NOT re-run)",
+            "checker_exit": rc0, "cold_fail": rc0 != 0,
+            "cost_usd": round(float((d0.get("usage") or {}).get("cost") or 0.0), 6),
+            "reasoning_chars": len(d0.get("reasoning") or ""),
+            "wall_clock_s": d0.get("wall_clock_s"),
+            "verdict_tail": str((d0.get("checker") or {}).get("output_tail", ""))[-160:],
+        })
+        fails += 0 if rc0 == 0 else 1
+        first = 2
+    for k in range(first, n + 1):
         suffix = "" if k == 1 else f"-rep{k}"
         probe_preflight(task_id, "attempt-1")
         rc = run_a_debug(task_id, "attempt-1", "A", key, keyname, task_src, None,
@@ -1254,6 +1287,8 @@ def probe5(task_id, n=5):
 def main():
     if len(sys.argv) >= 3 and sys.argv[1] == "probe5":
         return probe5(sys.argv[2])
+    if len(sys.argv) >= 3 and sys.argv[1] == "probe5-plan":
+        return probe5(sys.argv[2], plan_only=True)
     if len(sys.argv) >= 2 and sys.argv[1] == "--dry":
         try:
             return dry()

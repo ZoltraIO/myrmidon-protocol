@@ -59,7 +59,7 @@ EXP-007 Phases 1–4 are complete, reviewed, and committed:
 
 ## 5. Correction propagated: the model picture
 
-EXP-005/006 "Next" sections and SYN-001 §5 name `gpt-5 + claude` for graduation. **Rescinded 2026-09-03 per Caleb (LAB_RULES §8, repo AGENTS.md):** approved roster is reasoning-trace models only — frozen **mimo-v2.5** for v0, heterogeneity via approved pairs (mimo + nemotron, mimo + inkling) in EXP-008+, never frontier names. Any future doc naming unlisted models is a spec-text decision requiring a discord ping first. The frozen benchmark already complies (mimo-v2.5 only).
+EXP-005/006 "Next" sections and SYN-001 §5 name `gpt-5 + claude` for graduation. **Rescinded 2026-09-03 per Kail (LAB_RULES §8, repo AGENTS.md):** approved roster is reasoning-trace models only — frozen **mimo-v2.5** for v0, heterogeneity via approved pairs (mimo + nemotron, mimo + inkling) in EXP-008+, never frontier names. Any future doc naming unlisted models is a spec-text decision requiring a discord ping first. The frozen benchmark already complies (mimo-v2.5 only).
 
 ---
 
