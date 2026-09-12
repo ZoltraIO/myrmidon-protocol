@@ -43,6 +43,11 @@ KINDS = (
     "ARTIFACT_EMITTED", "TRAIL_REINFORCED", "TRAIL_INHIBITED", "CLAIM_EXPIRED",
     "QUORUM_REACHED", "QUEEN_MUTATION", "CHECKER_VERDICT", "EXPERIMENT_FAILED",
     "FAILURE_RECORDED",
+    # A correction is a NEW event that references the event it corrects (design law 1). Added
+    # 2026-09-12 for issue-0003: the derived CHECKER_VERDICT read only the colony-shaped
+    # top-level `checker_verdict`, so solo-shaped trajectories produced a null verdict beside a
+    # real token. The null events stay exactly as they are.
+    "CORRECTION",
 )
 
 GENESIS = "0" * 64
@@ -142,14 +147,71 @@ def events_from_trajectory(traj_path: Path, path: Path | None = None) -> list[di
         add("QUEEN_MUTATION", "queen", {"round": q.get("round"), "action": q.get("action"),
                                         "reason": q.get("reason")})
     exit_code = d.get("checker_exit")
+    verdict, evidence = None, None
     if isinstance(d.get("checker"), dict):
         exit_code = d["checker"].get("exit_code", exit_code)
+    # Two trajectory schemas carry the checker's own token (issue-0003): colony-shaped runs write
+    # the verdict string at the top level, solo-shaped runs write it under `checker`
+    # (`verdict_marker`, with `output_tail` as the fallback). Reading only the top-level field
+    # left every solo run with `verdict: null` beside a real token.
+    if isinstance(d.get("checker_verdict"), str) and d["checker_verdict"].strip():
+        verdict, evidence = d["checker_verdict"], "checker_verdict (colony-shaped, top level)"
+    elif isinstance(d.get("checker"), dict):
+        marker = d["checker"].get("verdict_marker")
+        tail = d["checker"].get("output_tail")
+        if isinstance(marker, str) and marker.strip():
+            verdict, evidence = marker, "checker.verdict_marker (solo-shaped)"
+        elif isinstance(tail, str) and tail.strip():
+            verdict, evidence = tail, "checker.output_tail (solo-shaped, no marker)"
     add("CHECKER_VERDICT", "checker", {"exit_code": exit_code,
-                                       "verdict": (d.get("checker_verdict") or "")[:300]
-                                       if isinstance(d.get("checker_verdict"), str) else None})
+                                       "verdict": verdict[:300] if isinstance(verdict, str) else None,
+                                       "evidence": evidence})
     if exit_code not in (0, None):
         add("EXPERIMENT_FAILED", arm, {"task": task, "exit_code": exit_code})
     return out
+
+
+def correct_null_verdicts(traj_dir, path: Path | None = None) -> int:
+    """Append a CORRECTION event for every trajectory whose derived CHECKER_VERDICT was null.
+
+    issue-0003's repair, and it is a REPAIR, not a re-read: the null events stay in the ledger
+    exactly as they were written (design law 1), and each correction carries the token the
+    trajectory itself holds, the sha256 of the file it came from, and a pointer at the event it
+    corrects. Returns the number of corrections appended.
+    """
+    path = path or LEDGER
+    traj_dir = Path(traj_dir)
+    if not path.exists():
+        return 0
+    events = [json.loads(l) for l in path.read_text().splitlines() if l.strip()]
+    corrected = 0
+    for p in sorted(traj_dir.glob("*.json")):
+        derived = events_from_trajectory(p)
+        cv = [e for e in derived if e["kind"] == "CHECKER_VERDICT"]
+        if not cv or not cv[-1]["payload"].get("verdict"):
+            continue
+        stem, experiment = p.stem, p.parent.parent.name
+        run = f"{experiment}:{stem}"
+        mission = stem.split("-attempt")[0].split("-", 1)[-1] or stem
+        target = None
+        for e in events:
+            if (e.get("kind") == "CHECKER_VERDICT" and e.get("run") == run
+                    and (e.get("payload") or {}).get("verdict") is None):
+                target = e
+        if target is None:
+            continue
+        emit("CORRECTION", mission, run, "hill_events", {
+            "corrects": {"seq": target["seq"], "hash": target["hash"],
+                         "kind": "CHECKER_VERDICT"},
+            "reason": "the derived CHECKER_VERDICT read only the colony-shaped top-level "
+                      "`checker_verdict` and wrote null on a solo-shaped trajectory whose own "
+                      "`checker.verdict_marker` carries the token (issue-0003)",
+            "payload_was": target["payload"], "payload_should_be": cv[-1]["payload"],
+            "trajectory": p.name,
+            "trajectory_sha256": hashlib.sha256(p.read_bytes()).hexdigest(),
+        }, path)
+        corrected += 1
+    return corrected
 
 
 def derive_from_trajectory(traj_path: Path, path: Path | None = None) -> int:
@@ -222,13 +284,67 @@ def _selftest() -> int:
             tmp.unlink()
         except OSError:
             pass
+
+    # issue-0003: BOTH trajectory schemas must carry the checker's own token into the derived
+    # event, and a null event must be correctable by a new event, never by an edit.
+    import tempfile as _tf
+    tmpd = Path(_tf.mkdtemp())
+    led = tmpd / "ledger.jsonl"
+    trajdir = tmpd / "trajectories"
+    trajdir.mkdir(parents=True)
+    try:
+        solo = {"arm": "A_cold", "task": "J-01-attempt-2", "checker_exit": 1,
+                "checker": {"exit_code": 1, "verdict_marker": "J01A2-FAIL",
+                            "output_tail": "FAILED check/spec_j1a2.py::test_iii"}}
+        colony = {"arm": "C_single_R1", "task": "J-01-attempt-2",
+                  "checker_verdict": "J01A2-FAIL: 1 failed",
+                  "checker": {"exit_code": 1}}
+        blank = {"arm": "A_R1", "task": "J-01-attempt-2", "checker": {"exit_code": 1}}
+        files = {}
+        for name, obj in (("solo", solo), ("colony", colony), ("blank", blank)):
+            p = trajdir / f"{name}-J-01-attempt-2-mimo-v2.5.json"
+            p.write_text(json.dumps(obj))
+            files[name] = p
+        got = {k: [e for e in events_from_trajectory(p) if e["kind"] == "CHECKER_VERDICT"][-1]
+               for k, p in files.items()}
+        if got["solo"]["payload"].get("verdict") != "J01A2-FAIL":
+            bad.append(f"solo-schema verdict not recovered: {got['solo']['payload']}")
+        if got["colony"]["payload"].get("verdict") != "J01A2-FAIL: 1 failed":
+            bad.append(f"colony-schema verdict not recovered: {got['colony']['payload']}")
+        if got["blank"]["payload"].get("verdict") is not None:
+            bad.append(f"a tokenless run must stay null: {got['blank']['payload']}")
+        # derive the solo one into a fresh ledger, blank its verdict, then correct it
+        solo_run = f"{tmpd.name}:solo-J-01-attempt-2-mimo-v2.5"
+        for e in events_from_trajectory(files["solo"]):
+            emit(e["kind"], "J-01", solo_run, e["actor"],
+                 dict(e["payload"], verdict=None) if e["kind"] == "CHECKER_VERDICT"
+                 else e["payload"], led)
+        n_corr = correct_null_verdicts(trajdir, led)
+        evs = [json.loads(l) for l in led.read_text().splitlines() if l.strip()]
+        corr = [e for e in evs if e["kind"] == "CORRECTION"]
+        if n_corr != 1 or len(corr) != 1:
+            bad.append(f"expected exactly 1 correction, got {n_corr}/{len(corr)}")
+        elif corr[0]["payload"]["payload_should_be"]["verdict"] != "J01A2-FAIL":
+            bad.append(f"the correction does not carry the token: {corr[0]['payload']}")
+        okc, nc, errc = verify(led)
+        if not okc:
+            bad.append(f"the chain broke after a correction: {errc}")
+        # the null event itself must still be there, unedited
+        if not any(e["kind"] == "CHECKER_VERDICT" and (e["payload"] or {}).get("verdict") is None
+                   for e in evs):
+            bad.append("the corrected event was edited instead of left in place")
+    finally:
+        import shutil as _sh
+        _sh.rmtree(tmpd, ignore_errors=True)
+
     if bad:
         print("SELFTEST FAIL")
         for b in bad:
             print("  " + b)
         return 1
-    print("SELFTEST OK — append-only chain verifies, unknown kinds rejected, "
-          "payload tamper detected, middle-event deletion detected")
+    print("SELFTEST OK — append-only chain verifies, unknown kinds rejected, payload tamper "
+          "detected, middle-event deletion detected, both trajectory schemas carry their own "
+          "verdict token, and a null verdict is corrected by a new event (never an edit)")
     return 0
 
 
@@ -237,6 +353,9 @@ def main() -> int:
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--verify", action="store_true")
     ap.add_argument("--from", dest="src")
+    ap.add_argument("--correct-verdicts", dest="traj_dir",
+                    help="append CORRECTION events for null derived CHECKER_VERDICT events "
+                         "(issue-0003); takes a trajectory directory")
     ap.add_argument("--tail", type=int)
     a = ap.parse_args()
     if a.selftest:
@@ -244,6 +363,12 @@ def main() -> int:
     if a.verify:
         ok, n, err = verify()
         print(json.dumps({"ledger": str(LEDGER), "ok": ok, "events": n, "error": err}))
+        return 0 if ok else 1
+    if a.traj_dir:
+        n = correct_null_verdicts(Path(a.traj_dir))
+        ok, n_ev, err = verify()
+        print(json.dumps({"corrections_appended": n, "events": n_ev, "ok": ok, "error": err,
+                          "from": a.traj_dir}))
         return 0 if ok else 1
     if a.src:
         evs = events_from_trajectory(Path(a.src))
