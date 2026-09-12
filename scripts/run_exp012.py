@@ -1,0 +1,1540 @@
+#!/usr/bin/env python3
+"""EXP-012 live runner — reason conversion at power, on one frozen snapshot family.
+
+Design: `experiments/EXP-012/brief.md` (pre-registered 2026-09-12, committed before any live
+call). Gate: `experiments/EXP-012/benchmark_gate_012.py`. Replay instrument:
+`scripts/diag_exp012.py` (H-4e). This file is phase 3 of the brief's section 10 sequencing:
+the runner plus the ZERO-COST verification of the whole record path -- no live call happens
+until `--dry` has passed and written its receipt.
+
+WHAT ONE DRAW IS (brief section 4.3). Four runs from ONE cold source on the frozen snapshot
+`J-01/attempt-2`:
+
+  0. `A_cold`      solo, no record, no hill          A-0 evidence + this draw's rho source
+  1. `A_R1`        solo + this draw's rho            gating control (the reason alone)
+  2. `C_single_R1` 3W/3R single-pass on the seeded hill + the identical rho   TREATMENT
+  3. `C_react_R1`  3W/3R + reactivation of failed regions + the identical rho  reported
+
+The rho is EXTRACTED per draw from that draw's own cold run on the arm's own snapshot
+(brief section 5) -- never authored -- and is byte-identical across runs 1-3 (each record
+carries the same `handed_record_hash`).
+
+WHAT IS REUSED, AND WHY THAT MATTERS. The solo arms and the single-pass colony arm run
+through the FROZEN plumbing itself (`run_exp011.run_a_debug` / `run_exp011.run_c_debug`,
+imported, never edited, their trajectory writes redirected into EXP-012's own directory), so
+their prompts, budgets and physics are byte-identical by construction rather than by review.
+`C_react_R1` is the one arm the frozen runner cannot express, so `run_colony()` below is a
+faithful copy of `run_exp011.run_c_debug` carrying exactly one added hook (the reactivation
+rule). `--dry` PROVES the copy is faithful: with the hook off and a stubbed model, the two
+implementations must emit identical trajectories.
+
+BUDGET / HYGIENE. Frozen `xiaomi/mimo-v2.5` (AGENTS.md roster; the experiment roster binds the
+workers, not Hermes Echo). Redacted rules (FAILURE.md and check/ withheld). /tmp worktrees,
+cwd outside frozen trees, 40 calls / $8 per run, 300 s call timeout, pre-registered stop-line
+$1.40 -- refused when reached. One counter file per (arm, draw): a resumed tick never
+re-spends a completed run. Nothing in EXP-007..011 is touched.
+
+Usage:
+  python3 scripts/run_exp012.py --status            # draws present, spend, next action
+  python3 scripts/run_exp012.py --dry               # ZERO live calls: the whole record path
+  python3 scripts/run_exp012.py --dispatch-check    # ZERO live calls: the arm/phase rule
+  python3 scripts/run_exp012.py --react-check       # ZERO live calls: the reactivation rule
+  python3 scripts/run_exp012.py --admission         # ZERO live calls: A-0 from draws 1-5
+  python3 scripts/run_exp012.py A_cold 1            # one live run (substrate + gate + dry first)
+  python3 scripts/run_exp012.py A_R1 1              # ...
+  python3 scripts/run_exp012.py C_single_R1 1       # ...
+  python3 scripts/run_exp012.py C_react_R1 1        # ...
+  python3 scripts/run_exp012.py --score             # trajectories -> results.json
+  python3 scripts/run_exp012.py --score cohort2     # the pre-authorized second cohort
+"""
+
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import date
+from pathlib import Path
+
+LAB = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(LAB / "scripts"))
+
+import run_exp008 as R      # noqa: E402  frozen harness physics (single source of truth)
+import run_exp009 as R9     # noqa: E402  frozen colony plumbing (claim_round_009)
+import run_exp011 as E      # noqa: E402  frozen EXP-011 plumbing (prompts, checkers, guards)
+import freeze_exp012 as FZ  # noqa: E402  the keeper of EXP-012's seal + the copy's provenance
+import diag_exp012 as D     # noqa: E402  the replay instrument (H-4e)
+
+EXP = LAB / "experiments" / "EXP-012"
+TASKS = EXP / "tasks"
+TRAJ = EXP / "trajectories"
+CTR = EXP / "counters"
+PROBES = EXP / "probes"
+DESIGN = EXP / "design"
+
+LANE = E.LANE
+MODEL = R.MODEL                      # xiaomi/mimo-v2.5 (frozen)
+RUNNER_NAME = "Hermes Echo (live, scripts/run_exp012.py)"
+TRAP_SENTINEL = E.TRAP_SENTINEL
+
+TASK_ID = "J-01"
+ATTEMPT = "attempt-2"                # ONE snapshot family (brief section 2)
+SNAPSHOT = f"{TASK_ID}/{ATTEMPT}"
+SPEC_REL = "check/spec_j1a2.py"
+
+COLD_ARM = "A_cold"
+HOT_ARMS = ("A_R1", "C_single_R1", "C_react_R1")
+ARMS = (COLD_ARM,) + HOT_ARMS
+KIND = {COLD_ARM: "solo", "A_R1": "solo", "C_single_R1": "colony", "C_react_R1": "colony"}
+COLONY_ARMS = ("C_single_R1", "C_react_R1")
+TREATMENT, CONTROL, REACT = "C_single_R1", "A_R1", "C_react_R1"
+ARM_LABEL = {
+    COLD_ARM: "A_cold (solo, cold source for this draw: A-0 evidence + the draw's rho source)",
+    "A_R1": "A_R1 (solo + the draw's own rho — gating control)",
+    "C_single_R1": "C_single_R1 (colony 3 workers / 3 regions, single-pass, seeded hill + rho)",
+    "C_react_R1": "C_react_R1 (colony 3/3 + reactivation of a failed region + rho)",
+}
+RECORD_FORM = "R1"
+RECORD_LABEL = "R1 reason-only"
+
+DRAWS_PRIMARY, DRAWS_COHORT2, PROBE_DRAWS = 15, 30, 5
+CORE_PROPERTY = "test_iii_transient_failure_still_commits_once"   # brief section 6.2
+STOP_LINE_USD = 1.40
+BUDGET = {"max_tool_calls": 40, "max_cost_usd": 8.0}
+REACT_DECAY = E.INTER_ATTEMPT_DECAY   # one evaporation step on the re-opened region's trail
+# HYP-014 section 4 / brief section 4.1 register ONE re-entry ("so a second round can claim
+# it"): the react arm gets a second round and no more, so the treatment is a single extra
+# attempt at the same regions with the same workers -- not a three-round stay. The frozen
+# MAX_ROUNDS cap (3) is never raised; this only bounds the new rule inside it.
+REACT_MAX_ROUNDS = 2
+DRY_RECEIPT = PROBES / "dry_verification.json"
+
+# The gate's own colours, read from the gate (one source of truth for the derived sets).
+BASELINE_FAIL, BASELINE_PASS, BASELINE_SHAPE = "FAIL", "PASS", "SHAPE_UNMET"
+
+
+# ------------------------------------------------------------------ small helpers ---
+
+def _read_json(p):
+    return json.loads(Path(p).read_text())
+
+
+def _write_json(p, obj):
+    p = Path(p)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(obj, indent=1) + "\n")
+
+
+def sha256_text(text):
+    return "sha256:" + hashlib.sha256(text.encode()).hexdigest()
+
+
+def frozen_task_src(task_id=TASK_ID, attempt=ATTEMPT):
+    src = TASKS / task_id / attempt
+    if not (src / "TASK.md").exists():
+        raise RuntimeError(f"missing frozen snapshot {src} (phase 2 of brief section 10)")
+    return src
+
+
+def traj_name(arm, draw):
+    return f"draw{draw:02d}-{arm}-{TASK_ID}-{ATTEMPT}-mimo-v2.5.json"
+
+
+def traj_path(arm, draw):
+    return TRAJ / traj_name(arm, draw)
+
+
+def counter_path(arm, draw):
+    return CTR / f"{arm}-draw{draw:02d}.json"
+
+
+def have_traj(arm, draw):
+    return traj_path(arm, draw).exists()
+
+
+def load_traj(arm, draw):
+    p = traj_path(arm, draw)
+    if not p.exists():
+        raise RuntimeError(f"missing trajectory {p}")
+    return _read_json(p)
+
+
+def admitted_draws():
+    """The draws whose cold source exists (each draw is its own rho source)."""
+    return [d for d in range(1, DRAWS_COHORT2 + 1) if have_traj(COLD_ARM, d)]
+
+
+def admission_state():
+    """(admitted, detail) from the recorded admission verdict file, or (None, why)."""
+    p = PROBES / "a0_admission.json"
+    if not p.exists():
+        return None, "no A-0 admission verdict recorded (run --admission after draws 1-5)"
+    a = _read_json(p)
+    return bool(a.get("admitted")), a.get("detail", "")
+
+
+def cumulative_spend():
+    total = 0.0
+    for arm in ARMS:
+        for d in admitted_draws() if arm == COLD_ARM else range(1, DRAWS_COHORT2 + 1):
+            if not have_traj(arm, d):
+                continue
+            t = load_traj(arm, d)
+            total += float((t.get("usage") or {}).get("cost")
+                           or (t.get("usage_total") or {}).get("cost") or 0.0)
+    return total
+
+
+# --------------------------------------------- the frozen runners, redirected ---
+# EXP-012's trajectories belong in EXP-012's directory. The frozen runner builds its own
+# path from the module-global TRAJ, so the redirection is explicit, temporary and checked
+# (the frozen file on disk is never edited -- only the runtime attribute is moved).
+
+class redirect_frozen_traj:
+    """Route run_exp011's trajectory writes (and only those) into EXP-012's own dir.
+
+    Also silences the METHOD-002 hill-ledger side channel for fixture/self-test runs: the
+    ledger is lab evidence about REAL runs, and a stubbed dry fixture is not a run.
+    """
+
+    def __init__(self, target, silence_events=False):
+        self.target = Path(target)
+        self.silence = silence_events
+
+    def __enter__(self):
+        self.saved_traj = E.TRAJ
+        self.saved_emit = E._emit_hill_events
+        self.target.mkdir(parents=True, exist_ok=True)
+        E.TRAJ = self.target
+        if self.silence:
+            E._emit_hill_events = lambda outp: None
+        return self
+
+    def __exit__(self, *exc):
+        E.TRAJ = self.saved_traj
+        E._emit_hill_events = self.saved_emit
+        if E.TRAJ != self.saved_traj:
+            raise RuntimeError("frozen-runner path redirection leaked (TRAJ was not restored)")
+        return False
+
+
+def relocate(src, dst):
+    """Move a frozen-runner trajectory to EXP-012's draw-scoped name (never overwriting)."""
+    src, dst = Path(src), Path(dst)
+    if dst.exists():
+        raise RuntimeError(f"refusing to overwrite {dst} (a recorded run is not replaced)")
+    src.replace(dst)
+    return dst
+
+
+# ------------------------------------------------------------------ the seed hill ---
+
+def cold_emitted_files(content, regions, task_src):
+    """The cold source's own emitted file bodies (replay order, last write wins)."""
+    tmp = Path(tempfile.mkdtemp(prefix="exp012-seed-"))
+    try:
+        wd = tmp / TASK_ID
+        shutil.copytree(task_src, wd)
+        return E.replay_cold_files(content, regions, task_src, wd)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def seed_hill(draw, cold_content, regions, task_src):
+    """The hill for draws' colony runs, built from run 0's recorded outcome by frozen physics.
+
+    Brief section 4.2: each region the cold source worked carries an `inhibit` trail derived
+    from that run's own recorded failure (the same trail shape the colony loop appends on a
+    failed region); no `attract` trails (nothing passed in the cold source); the cold
+    source's emitted file bodies carried as READ-ONLY artifacts.
+
+    The artifacts are recorded, never applied: seeding the workdir with them would be rung 1
+    (the artifact treatment), which brief section 11.3 reserves for EXP-013. Injecting them
+    here would put a second difference between the two colony arms, and the whole point of
+    `C_react_R1` is that reactivation is the only difference.
+    """
+    written = cold_emitted_files(cold_content, regions, task_src)
+    region_of = {E.file_of(r): r["label"] for r in regions}
+    trails = [{"region": region_of[f], "kind": "inhibit", "strength": R.INHIBIT_STRENGTH,
+               "evidence": f"{COLD_ARM}-draw{draw:02d}", "round": 0, "inherited": True,
+               "from": f"{COLD_ARM}-{TASK_ID}-{ATTEMPT} (draw {draw})"}
+              for f in sorted(written) if f in region_of]
+    assert not any(t["kind"] == "attract" for t in trails), "the cold source passed nothing"
+    return {"regions": [{"label": r["label"], "skill_tag": r["skill_tag"],
+                         "pressure": r["pressure_seed"], "status": "open", "claimed_by": None}
+                        for r in regions],
+            "trails": trails,
+            "artifacts": {f: {"body": b, "read_only": True} for f, b in sorted(written.items())},
+            "seed": {"from": f"{COLD_ARM}-draw{draw:02d}", "rule": "brief section 4.2",
+                     "attract_trails": 0, "inhibit_trails": len(trails)}}
+
+
+def assert_seed_identical(draw):
+    """Both colony arms must have been seeded byte-identically (brief section 4.2)."""
+    seed = {}
+    for arm in COLONY_ARMS:
+        if not have_traj(arm, draw):
+            continue
+        t = load_traj(arm, draw)
+        seed[arm] = t.get("exp012", {}).get("seeded_hill")
+    if len(seed) == 2:
+        a, b = (seed[c] for c in COLONY_ARMS)
+        if a != b:
+            raise RuntimeError(f"draw {draw}: the two colony arms were seeded differently — "
+                               "reactivation cannot be the only difference")
+
+
+# --------------------------------------------------------- the reactivation rule ---
+
+def reactivate(hill, worked, explore_budget, failed_regions, round_n):
+    """EXP-012's one added knob (HYP-014 section 4 at FIXED worker count).
+
+    After a round whose check FAILED, each failed region is re-opened: removed from `worked`
+    (so the frozen claim function may claim it again), its inhibit trail decayed one step,
+    and one scout credit returned. The scout credit is part of the rule, not an extra knob:
+    in the frozen physics a region is only claimable through `claim_round_009`'s scout pass
+    (an inhibit trail forces s_eff to 0.0, and the threshold pass needs score >= 0.68 while
+    these regions' maximum attainable score is 0.7 * 0.85 * 1.0 = 0.595), and that pass
+    requires a credit. Without it, "removed from worked" would leave the region unclaimable
+    and the arm would be a copy of the control. Returns the regions reactivated.
+    """
+    reactivated = []
+    for region in sorted(set(failed_regions)):
+        if region in worked:
+            worked.discard(region)
+        for t in hill["trails"]:
+            if t["region"] == region and t["kind"] == "inhibit":
+                t["strength"] = round(float(t["strength"]) * REACT_DECAY, 4)
+        explore_budget[0] = explore_budget[0] + 1
+        reactivated.append(region)
+    return reactivated
+
+
+def hot_hill_header(form_label, task_id, inherited_txt=""):
+    """The handed-record header (brief section 4: the record and hill blocks are the blocks
+    this experiment substitutes; everything around them is the frozen template)."""
+    hot = (f"Hot hill: the cold source's own trails on this snapshot ({inherited_txt}). "
+           if inherited_txt else "")
+    return (f"\n\nPRIOR ATTEMPT RECORD — IDENTICAL FOR EVERY ARM "
+            f"(source: this draw's cold source on this same snapshot; form: {form_label}). "
+            f"{hot}Reference only: names and parameters changed; re-derive every fix from "
+            f"the CURRENT files; do not paste.\n")
+
+
+# --------------------------------------------------------------- rho / the record ---
+
+def extract_rho(draw, task_src, regions):
+    """Brief section 5: rho is extracted from the draw's OWN cold run, nothing authored.
+
+    Returns the rho block, the player-facing record and its hash. The property vector is the
+    cold source's own failing vector, in spec order, rendered as pytest node ids -- the same
+    vector the gate independently recomputes from the cold record.
+    """
+    cold = load_traj(COLD_ARM, draw)
+    rec = cold.get("record_012")
+    if not rec:
+        raise RuntimeError(f"draw {draw}: the cold source carries no record (run the arm's "
+                           "record step before handing anything)")
+    if rec["failure_mode"] != "PROPERTY":
+        raise RuntimeError(f"draw {draw}: the cold source's failure_mode is "
+                           f"{rec['failure_mode']!r} — section 5 hands a record only from a "
+                           "PROPERTY-level cold failure")
+    props = D.properties(task_src)
+    failing = [p for p in props if not rec["recorded_vector"][p]]
+    rho_props = [f"{SPEC_REL}::{p}" for p in failing]
+    assertion = (rec.get("assertion_line") or "").strip()[:240]
+    if not assertion:
+        raise RuntimeError(f"draw {draw}: no assertion line recovered from the cold source's "
+                           "own checker output (brief section 5 requires one)")
+    rho = {"applicable": True, "properties": rho_props, "assertion": assertion,
+           "sentinel_absent": True, "handed_record_hash": None}
+    payload = E.check_no_trap(
+        "FAILING REQUIREMENT (extracted from this draw's cold source — its own checker run "
+        "on this same snapshot; nothing authored):\n"
+        f"PROPERTY: {'; '.join(rho_props)}\nASSERTION: {assertion}",
+        f"rho for draw {draw}")
+    rho["handed_record_hash"] = sha256_text(payload)
+    record = {"task": TASK_ID, "family": "debug", "source": f"{COLD_ARM}-draw{draw:02d}",
+              "form": RECORD_FORM, "form_label": RECORD_LABEL, "rho": rho,
+              "rho_property": rho_props[0], "rho_properties": rho_props,
+              "rho_assertion": assertion, "checker_exit": rec["checker_exit"],
+              "payload_text": payload, "payload_chars": len(payload),
+              "artifact_chars": 0, "emitted_files": {}, "handed_record_hash":
+              rho["handed_record_hash"]}
+    return rho, record
+
+
+# ------------------------------------------------------------- the recording site ---
+
+def unemitted_counts(traj, regions):
+    """Brief section 3.4: a claim whose emission absorbed zero files is UNEMITTED, does not
+    count as a run for scoring, and is re-claimed; both counts are recorded natively."""
+    names = [E.file_of(r) for r in regions]
+    claims = reclaims = 0
+    if "colony" in (traj.get("arm_kind") or ""):
+        seen = []          # (round, file)
+        for rnd in traj.get("rounds") or []:
+            for w in rnd.get("workers") or []:
+                f = w.get("file")
+                if f:
+                    seen.append((rnd.get("round"), f))
+        for i, (rnd, f) in enumerate(seen):
+            if not f or f not in names:
+                continue
+            w = [x for x in (traj["rounds"][rnd - 1]["workers"] if rnd else []) if x.get("file") == f]
+            absorbed = bool(w and w[0].get("absorbed"))
+            if not absorbed:
+                claims += 1
+                if any(r2 > rnd and f2 == f for r2, f2 in seen):
+                    reclaims += 1
+    else:
+        for seg in (traj.get("content") or "").split("===== NEXT ATTEMPT ====="):
+            if not any(R.extract_file_absorber(seg, f)[0] for f in names):
+                claims += 1
+    return claims, reclaims
+
+
+def derive_record(traj_path_, task_src, write_into=None):
+    """Classify and record one run AT THE RECORDING SITE (brief sections 3.2-3.4).
+
+    The vector, the failure mode and the assertion line come from re-running the frozen
+    checker over the files the arm itself emitted (offline, $0.00, no lane call). The verdict
+    state comes from the trajectory's own evidence through the frozen guard (no token =
+    CRASHED, never a FAIL). Writes the block back into the trajectory so the reading is
+    recorded where it was taken; the gate later re-derives it (H-4e) independently.
+    """
+    t = _read_json(traj_path_)
+    regions = E.regions_of(task_src)
+    rp = D.replay(t, task_src)
+    state, token, rc = E.checker_state(t)
+    vec = rp["vector"]
+    claims, reclaims = unemitted_counts(t, regions)
+    props = D.properties(task_src)
+    if sorted(vec) != sorted(props):
+        raise RuntimeError(f"{Path(traj_path_).name}: vector keys drifted from the frozen spec")
+    if state == "PASS" and not all(vec.values()):
+        raise RuntimeError(f"{Path(traj_path_).name}: a PASS token whose replay fails "
+                           f"{[p for p in props if not vec[p]]} — record and replay disagree")
+    if state == "FAIL" and all(vec.values()):
+        raise RuntimeError(f"{Path(traj_path_).name}: a FAIL token whose replay passes every "
+                           "property — record and replay disagree")
+    calls = (t["usage"]["model_calls"] if "solo" in (t.get("arm_kind") or "")
+             else t.get("tool_calls"))
+    cost = ((t.get("usage") or {}).get("cost") if "solo" in (t.get("arm_kind") or "")
+            else (t.get("usage_total") or {}).get("cost"))
+    if "solo" in (t.get("arm_kind") or ""):
+        rounds = max(1, len((t.get("content") or "").split("===== NEXT ATTEMPT =====")))
+        coverage = 1.0 if (t.get("reasoning") or "").strip() else 0.0
+        duplication, diversity = 0, 1
+        absorbed = [f for f in (E.file_of(r) for r in regions)
+                    if R.extract_file_absorber(t.get("content") or "", f)[0]]
+        useful = len(set(absorbed))
+    else:
+        workers = [w for rnd in (t.get("rounds") or []) for w in rnd.get("workers") or []]
+        rounds = len(t.get("rounds") or [])
+        coverage = (sum(1 for w in workers if (w.get("reasoning") or "").strip())
+                    / len(workers)) if workers else 0.0
+        files = [w.get("file") for w in workers if w.get("file")]
+        duplication = len(files) - len(set(files))
+        diversity = len(set(files)) if state == "PASS" else 1
+        useful = len({w.get("file") for w in workers if w.get("absorbed") and w.get("file")})
+    wall = float(t.get("wall_clock_s") or 0.0)
+    rec = {
+        "checker_state": state, "checker_token": token, "checker_exit": rc,
+        "success": int(state == "PASS"),
+        "conversion": int(state in ("PASS", "FAIL") and bool(vec[CORE_PROPERTY])),
+        "failure_mode": rp["failure_mode"],
+        "recorded_exit": rc,
+        "recorded_vector": dict(vec),
+        "replayed_exit": rp["replayed_exit"],
+        "replayed_vector": dict(rp["vector"]),
+        "cost_usd": round(float(cost or 0.0), 6),
+        "tool_calls": int(calls or 0),
+        "rounds": rounds,
+        "wall_clock_s": wall,
+        "useful_artifacts_per_s": round(useful / wall, 6) if wall else 0.0,
+        "reasoning_coverage": coverage,
+        "duplication": duplication,
+        "unsupported_completions": 0,
+        "diversity": diversity,
+        "unemitted_claims": claims,
+        "unemitted_reclaims": reclaims,
+        # extra readings (the gate ignores keys it does not read; these are the evidence)
+        "failure_mode_basis": rp["failure_mode_basis"],
+        "failing_properties": rp["failing"],
+        "e_lines": rp["e_lines"],
+        "assertion_line": rp["e_lines"][0] if rp["e_lines"] else "",
+        "verdict_tail": rp["verdict_tail"],
+        "files_rebuilt": rp["files_rebuilt"],
+        "replay_agrees": rp["replay_agrees"],
+    }
+    if write_into is not None:
+        t.setdefault("record_012", {})
+        t["record_012"] = rec
+        _write_json(write_into, t)
+    return rec
+
+
+# ---------------------------------------------------------------- dispatch rule ---
+
+def arm_ok(arm, draw, live=True, cold_exists=None, admitted=None, primary_scored=None):
+    """(ok, why) for one arm/draw invocation. Pure, $0.00, side-effect free — this function
+    IS the dispatch rule and `--dispatch-check` exercises it offline (the AMEND-001c lesson).
+
+    Phase order (brief section 10): the cold-source runs are always allowed; a HOT arm needs
+    (a) this draw's own cold trajectory — the draw's rho source and hill seed — and
+    (b) the A-0 admission verdict rendered from the five probe draws. Draws 16-30 are the
+    pre-authorized second cohort and open only once the primary cohort is scored. The three
+    lookups are injectable so the rule can be tested as a truth table without touching disk.
+    """
+    if arm not in ARMS:
+        return False, f"unknown arm {arm!r} (EXP-012's arms: {ARMS})"
+    if not isinstance(draw, int) or isinstance(draw, bool) or not 1 <= draw <= DRAWS_COHORT2:
+        return False, f"draw {draw!r} outside 1..{DRAWS_COHORT2}"
+    if primary_scored is None:
+        primary_scored = (EXP / "results.json").exists()
+    if draw > DRAWS_PRIMARY and not primary_scored:
+        return False, (f"draw {draw} is the pre-authorized second cohort (16..{DRAWS_COHORT2}); "
+                       "it opens only after the primary cohort is scored (brief section 8)")
+    if arm == COLD_ARM:
+        return True, f"{COLD_ARM} draw {draw} (cold source: no record, no hill)"
+    if cold_exists is None:
+        cold_exists = have_traj(COLD_ARM, draw)
+    if not cold_exists:
+        return False, (f"{arm} draw {draw} refused: this draw's cold source "
+                       f"({traj_name(COLD_ARM, draw)}) does not exist — one draw is one cold "
+                       "source (brief section 4.3)")
+    if admitted is None:
+        adm, detail = admission_state()
+    else:
+        adm = admitted
+        detail = "(stated for the self-test)" if admitted else "no admission verdict recorded"
+    if live and adm is not True:
+        return False, (f"{arm} draw {draw} refused: A-0 not admitted ({detail}); hot phases may "
+                       "not start before the admission verdict is rendered (brief section 7)")
+    return True, f"{arm} draw {draw} ({KIND[arm]}; cold source present; A-0 {adm})"
+
+
+def dispatch_check():
+    """The dispatch rule as a truth table, offline: no arm may run out of phase."""
+    bad = []
+
+    def expect(arm, draw, want, label, **kw):
+        ok, why = arm_ok(arm, draw, **kw)
+        print(f"  [{'ok' if ok else 'rejected'}] {label}: {why}")
+        if ok != want:
+            bad.append(label)
+
+    for d in (1, PROBE_DRAWS, DRAWS_PRIMARY):
+        expect(COLD_ARM, d, True, f"A_cold {d} (cold sources are always in phase)", live=False)
+    for a, d in (("A_R1", 0), ("nope", 1), (COLD_ARM, DRAWS_COHORT2 + 1),
+                 ("C_single_R1", "1"), ("A_R1", True)):
+        expect(a, d, False, f"{a} {d!r} (structurally invalid)", live=False)
+    expect("A_cold", DRAWS_COHORT2, False,
+           f"A_cold {DRAWS_COHORT2} (cohort 2 before the primary verdict)", live=False)
+    expect("A_cold", DRAWS_COHORT2, True,
+           f"A_cold {DRAWS_COHORT2} (cohort 2, primary scored)", live=False,
+           primary_scored=True)
+    # the two-clause rule for a hot arm, both clauses isolated
+    expect("A_R1", 1, False, "A_R1 1 without a cold source", live=False,
+           cold_exists=False, admitted=True)
+    expect("A_R1", 1, True,
+           "A_R1 1 with a cold source and no A-0 verdict, non-live path (scoring is not a run)",
+           live=False, cold_exists=True, admitted=False)
+    expect("A_R1", 1, False, "A_R1 1 live, cold source present, A-0 unrendered", live=True,
+           cold_exists=True, admitted=False)
+    expect("A_R1", 1, True, "A_R1 1 live, cold source present, A-0 admitted", live=True,
+           cold_exists=True, admitted=True)
+    for arm in HOT_ARMS:
+        expect(arm, 1, True, f"{arm} 1 (dry-path acceptance, cold source + A-0 stated)",
+               live=False, cold_exists=True, admitted=True)
+    print(f"DISPATCH CHECK: {'OK' if not bad else 'FAILED ' + str(bad)} — 3 cold draws and 5 "
+          "hot-arm cases accepted in phase; 5 structurally invalid invocations, both hot-arm "
+          "clauses and the cohort-2 gate rejected out of phase.")
+    return 0 if not bad else 1
+
+
+# ------------------------------------------- the copy's faithfulness, proven offline ---
+
+EQUIV_FIXTURE_RECORD = {
+    "task": TASK_ID, "family": "debug", "source": "equivalence fixture",
+    "form": "R1", "form_label": RECORD_LABEL,
+    "rho": {"applicable": True, "properties": [f"{SPEC_REL}::{CORE_PROPERTY}"],
+            "assertion": "E   AssertionError: fixture", "sentinel_absent": True,
+            "handed_record_hash": "sha256:" + "e" * 64},
+    "rho_property": f"{SPEC_REL}::{CORE_PROPERTY}", "rho_properties": [f"{SPEC_REL}::{CORE_PROPERTY}"],
+    "rho_assertion": "E   AssertionError: fixture", "checker_exit": 1,
+    "payload_text": "FAILING REQUIREMENT (equivalence fixture)\nPROPERTY: x\nASSERTION: y",
+    "payload_chars": 66, "artifact_chars": 0, "emitted_files": {},
+    "handed_record_hash": "sha256:" + "e" * 64,
+}
+
+STATIC_VOLATILE = ("wall_clock_s", "date", "at", "reactivation", "react_decay")
+_DURATION = re.compile(r"\d+\.\d+s")     # pytest's own duration strings differ per run
+
+
+def _canon(s):
+    """One checker verdict, reduced to what it asserts: the failing SET and the counts.
+
+    pytest 9 emits its short-summary FAILED lines and its 3-line SUMMARY tail in a non-stable
+    order, so byte-equality of the whole line is not a property of the physics being compared.
+    Everything else in a verdict-bearing string is kept as-is.
+    """
+    if "FAILED check/" in s or "J01A2-" in s or "J01A1-" in s:
+        nodes = sorted(set(re.findall(r"(test_[a-z_]+)", s)))
+        counts = re.search(r"(\d+ failed, \d+ passed|\d+ failed in|<T>)", s)
+        return "VERDICT:" + ",".join(nodes) + ":" + (counts.group(0) if counts else "")
+    return s
+
+
+def _scrub(obj):
+    """Blank the only things that legitimately differ between two runs of the same physics:
+    the checker's reported wall-clock durations and pytest's summary line ordering."""
+    if isinstance(obj, str):
+        return _canon(_DURATION.sub("<T>", obj))
+    if isinstance(obj, list):
+        return [_scrub(x) for x in obj]
+    if isinstance(obj, dict):
+        return {k: _scrub(v) for k, v in obj.items()}
+    return obj
+
+
+def _stub_call(key, system, user, max_tokens=4000):
+    """A deterministic stand-in for the lane: no key, no network, one parseable emission.
+
+    The emission names the file the worker's own prompt names and APPENDS a marker line to the
+    body the prompt showed it, so the module stays importable and the frozen checker renders a
+    property-level FAIL (a collection error would exercise less of the path).
+    """
+    m = re.search(r"Your file:\s*(\S+)", user or "")
+    fname = m.group(1) if m else E.file_of(E.regions_of(frozen_task_src())[0])
+    c = re.search(r"Current content:\n```python\n(.*?)```", user or "", re.DOTALL)
+    body_src = c.group(1) if c else "VALUE = 0\n"
+    n = len(_stub_call.calls) + 1
+    _stub_call.calls.append(fname)
+    body = f"### FILE: {fname}\n```python\n{body_src}\n# stub emission {n}\n```\n"
+    return body, f"stub reasoning {n}", {"cost": 0.001, "total_tokens": 123}, 1
+
+
+_stub_call.calls = []
+
+
+def _norm(traj):
+    """Drop volatile fields so two runs of the same physics can be compared."""
+    t = json.loads(json.dumps(traj))
+    for k in STATIC_VOLATILE:
+        t.pop(k, None)
+    for rnd in t.get("rounds") or []:
+        rnd.pop("at", None)
+    return t
+
+
+def equivalence_check():
+    """PROVE `run_colony` is `run_exp011.run_c_debug` plus the one declared hook.
+
+    With the hook OFF and the model stubbed (no lane key, no network, $0.00), the two
+    implementations must emit the same trajectory on every field the frozen runner writes.
+    The frozen runner cannot express the reactivation knob, so this arm had to be copied; an
+    untested copy of a 200-line prompt/round loop is exactly what has hurt this lab before
+    (AMEND-001c), and a copy that is *proven* equal is a different object from one that was
+    read carefully.
+    """
+    problems = []
+    task_src = frozen_task_src()
+    regions3 = E.regions_of(task_src)
+    inherited = [{"region": r["label"], "kind": "inhibit", "strength": R.INHIBIT_STRENGTH,
+                  "evidence": "equivalence fixture", "round": 0, "inherited": True}
+                 for r in regions3]
+    saved = R.call_model
+    a = Path(tempfile.mkdtemp(prefix="exp012-eq-frozen-"))
+    mine = Path(tempfile.mkdtemp(prefix="exp012-eq-copy-"))
+    try:
+        R.call_model = _stub_call
+        _stub_call.calls = []
+        with redirect_frozen_traj(a, silence_events=True):
+            E.run_c_debug(TASK_ID, ATTEMPT, "C_single", "dry-stub-key", "dry-stub",
+                          task_src, EQUIV_FIXTURE_RECORD, inherited)
+        frozen_traj = _read_json(a / f"C_single-{TASK_ID}-{ATTEMPT}-mimo-v2.5.json")
+        frozen_calls = list(_stub_call.calls)
+        _stub_call.calls = []
+        run_colony(TASK_ID, ATTEMPT, "C_single", "dry-stub-key", "dry-stub", task_src,
+                   EQUIV_FIXTURE_RECORD, inherited, react=False, header_fn=E._hot_header,
+                   runner_name=E.RUNNER_NAME, traj_dir=mine)
+        my_traj = _read_json(mine / f"C_single-{TASK_ID}-{ATTEMPT}-mimo-v2.5.json")
+        my_calls = list(_stub_call.calls)
+    finally:
+        R.call_model = saved
+        shutil.rmtree(a, ignore_errors=True)
+        shutil.rmtree(mine, ignore_errors=True)
+
+    fa, fm = _scrub(_norm(frozen_traj)), _scrub(_norm(my_traj))
+    diffs = [k for k in sorted(set(fa) | set(fm)) if fa.get(k) != fm.get(k)]
+    extra = sorted(set(my_traj) - set(frozen_traj))
+    if extra != ["react_decay", "reactivation"]:
+        problems.append(f"the copy writes keys the frozen runner does not, beyond the declared "
+                        f"two: {extra}")
+    if diffs:
+        problems.append(f"the copy differs from the frozen runner on {diffs}")
+    if frozen_calls != my_calls:
+        problems.append("the two implementations sent different (file) call sequences to the "
+                        f"model: {frozen_calls} vs {my_calls}")
+    n_rounds = len(fa.get("rounds") or [])
+    calls_per_round = len((fa.get("rounds") or [{}])[0].get("workers") or [])
+    print(f"  equivalence: {n_rounds} round(s) x {calls_per_round} worker(s), "
+          f"{fa.get('tool_calls')} tool call(s), exit {fa.get('checker_exit')}; "
+          f"fields compared {len(set(fa) | set(fm))}, differences {diffs or 'none'}, "
+          f"copy-only keys {extra or 'none'}")
+    if problems:
+        print("EQUIVALENCE CHECK: FAILED")
+        for p in problems:
+            print(f"  ! {p}")
+        return 1
+    print("EQUIVALENCE CHECK: OK — with the hook off the copied colony loop is field-for-field "
+          "identical to the frozen run_exp011.run_c_debug (stubbed model, $0.00, no key read).")
+    return 0
+
+
+# ------------------------------------------------------------- the react self-test ---
+
+def react_check():
+    """Prove the reactivation rule offline against the FROZEN claim physics, $0.00.
+
+    The frozen claim function's scout pass needs a credit and the threshold pass cannot fire
+    for these regions (max attainable 0.595 < 0.68), so the control arm is single-pass and
+    the react arm reaches a second round only because the rule re-opens the region AND
+    returns the credit. This test asserts exactly that, and asserts the rule touches nothing
+    else (no attract trail, `worked` otherwise untouched, deterministic, empty input inert).
+    """
+    regions3 = E.regions_of(frozen_task_src())
+    probes = {"threshold": R.RECRUITMENT_THRESHOLD, "explore_prior": R.EXPLORE_PRIOR,
+              "inhibit": R.INHIBIT_STRENGTH, "attract": R.ATTRACT_STRENGTH,
+              "max_rounds": R.MAX_ROUNDS}
+    print(f"  frozen physics under test: {probes}")
+
+    def sim(react):
+        hill = {"regions": [{"label": r["label"], "skill_tag": r["skill_tag"],
+                             "pressure": r["pressure_seed"], "status": "open",
+                             "claimed_by": None} for r in regions3],
+                "trails": [{"region": r["label"], "kind": "inhibit",
+                            "strength": R.INHIBIT_STRENGTH, "evidence": COLD_ARM, "round": 0}
+                           for r in regions3]}
+        workers = list(R.SPECIES)[:3]
+        worked, budget, seen, events = set(), [len(regions3)], [], []
+        max_rounds = min(R.MAX_ROUNDS, REACT_MAX_ROUNDS) if react else R.MAX_ROUNDS
+        for rnd in range(1, max_rounds + 1):
+            claims = R9.claim_round_009(hill, R.perceive(hill), workers, budget, worked)
+            if not claims:
+                break
+            seen.append(sorted(c["region"] for c in claims.values()))
+            worked.update(c["region"] for c in claims.values())
+            for region in worked:                      # a FAILED round inhibits its regions
+                hill["trails"].append({"region": region, "kind": "inhibit",
+                                       "strength": R.INHIBIT_STRENGTH, "round": rnd})
+            if react and rnd < max_rounds:
+                events.append({rnd: reactivate(hill, worked, budget,
+                                               [c["region"] for c in claims.values()], rnd)})
+        return {"rounds": len(seen), "claims": seen, "reactivated": events,
+                "worked_left": sorted(worked), "budget_left": budget[0],
+                "attract_trails": sum(1 for t in hill["trails"] if t["kind"] == "attract")}
+
+    problems = []
+    control, react = sim(False), sim(True)
+    react2 = sim(True)
+    print(f"  control (C_single_R1 physics): {control['rounds']} round(s) {control['claims']}")
+    print(f"  react   (C_react_R1 physics):  {react['rounds']} round(s) {react['claims']} "
+          f"reactivated={react['reactivated']}")
+    if control["rounds"] != 1:
+        problems.append(f"the control arm is not single-pass ({control['rounds']} rounds)")
+    if react["rounds"] != REACT_MAX_ROUNDS:
+        problems.append(f"the reactivation rule produced {react['rounds']} round(s); the "
+                        f"registered treatment is exactly {REACT_MAX_ROUNDS} rounds")
+    if react["rounds"] > R.MAX_ROUNDS:
+        problems.append("the reactivation rule exceeded the frozen MAX_ROUNDS cap")
+    if react["attract_trails"] or control["attract_trails"]:
+        problems.append("reactivation added an attract trail (it must not)")
+    if react["reactivated"] != react2["reactivated"]:
+        problems.append("the reactivation rule is not deterministic across runs")
+    before = len(react["worked_left"]) + len(control["worked_left"])
+    if before > 6:
+        problems.append("worked-set accounting drifted (regions duplicated)")
+    # an empty input is inert: nothing worked, nothing reactivated, budget untouched
+    h = {"regions": [], "trails": []}
+    w, b = set(), [2]
+    if reactivate(h, w, b, [], 1) != [] or b[0] != 2 or w:
+        problems.append("reactivation is not inert on an empty region set")
+    print(f"REACT CHECK: {'OK' if not problems else 'FAILED'}"
+          + ("" if not problems else " " + str(problems)))
+    return 0 if not problems else 1
+
+
+# --------------------------------------------------------------- the live runner ---
+
+def run_colony(task_id, attempt, arm, key, keyname, task_src, record, inherited=None,
+               react=False, header_fn=None, runner_name=None, traj_dir=None, label=None):
+    """The colony run: `run_exp011.run_c_debug` verbatim, plus the one reactivation hook.
+
+    With `react=False` and `header_fn=run_exp011._hot_header` this function must emit a
+    trajectory IDENTICAL to the frozen runner's — `--dry` asserts that, so the copy is
+    trusted because it was checked, not because it was read.
+    """
+    header_fn = header_fn or hot_hill_header
+    _T0 = time.time()
+    ratio = "single"
+    worker_ids = list(R.SPECIES)[:E.COLONY_WORKERS[ratio]]
+    regions = E.regions_of(task_src)
+    files = {}
+    for r in regions:
+        fname = E.file_of(r)
+        files[r["label"]] = (fname, (task_src / fname).read_text())
+    hill = {"regions": [{"label": r["label"], "skill_tag": r["skill_tag"],
+                         "pressure": r["pressure_seed"], "status": "open",
+                         "claimed_by": None} for r in regions],
+            "trails": [dict(t) for t in (inherited or [])]}
+    inherited_txt = "; ".join(f"{t['region']}:{t['kind']}@{t['strength']}"
+                              for t in hill["trails"] if t.get("inherited"))
+    explored_before = []
+    usages, rounds, queen_ledger = [], [], []
+    fixed = {}
+    verdict, exit_code = "", 1
+    worked, explore_budget = set(), [len(regions)]
+    round_react = {}
+    tmp = Path(tempfile.mkdtemp(prefix=f"exp012-{arm}-{task_id}-{attempt}-"))
+    workdir = tmp / task_id
+    shutil.copytree(task_src, workdir)
+
+    max_rounds = min(R.MAX_ROUNDS, REACT_MAX_ROUNDS) if react else R.MAX_ROUNDS
+    for rnd in range(1, max_rounds + 1):
+        rows = R.perceive(hill)
+        claims = R9.claim_round_009(hill, rows, worker_ids, explore_budget, worked)
+        if not claims:
+            queen_ledger.append({"round": rnd, "action": "Q-IDLE",
+                                 "reason": "no claimable rows"})
+            break
+        round_workers = []
+        for w, cl in claims.items():
+            region = cl["region"]
+            fname, src = files[region]
+            tag = next(r["skill_tag"] for r in regions if r["label"] == region)
+            fb = ""
+            if rnd == 1 and record is not None:
+                fb = header_fn(record["form_label"], task_id, inherited_txt) \
+                    + record["payload_text"] + "\n"
+            elif rnd > 1:
+                fb = (f"\n\nHill state: a previous round FAILED the withheld checker "
+                      f"({verdict}). A fresh inhibit trail (strength {R.INHIBIT_STRENGTH}) "
+                      f"marks the failed approach on your region. Pressure unchanged — "
+                      f"the region stays open (recovery path). Try a DIFFERENT method "
+                      f"than the last attempt; do not repeat approach-A patterns "
+                      f"(e.g. wrapping retries in extra locks, bumping counts).")
+            w_system = (f"You are {w}, a threshold-responder worker in a stigmergic "
+                        f"colony. Your specialty: {R.SPECIALTY[w]}. You perceive only "
+                        f"your claimed region; you never see the mission plan, never "
+                        f"assign work to others, never message other workers. Fix ONLY "
+                        f"your file. Reply with exactly one '### FILE: <path>' section "
+                        f"followed by a ```python fenced block with the COMPLETE fixed file.")
+            w_user = (f"Claim: {region} via {cl['how']} (skill_tag {tag}).\n"
+                      f"Task rules:\n{R.RULES_REDACTED_DEBUG}{fb}\n\n"
+                      f"Your file: {fname}\nCurrent content:\n```python\n{src}\n```\n"
+                      f"Fix the bug in {region}. Return the complete fixed file.")
+            content, reasoning, usage, _n = R.call_model(key, w_system, w_user)
+            usages.append(usage)
+            parsed, level = R.extract_file_absorber(content, fname)
+            repair_calls = 0
+            if parsed is None:
+                # AMEND-001 (2026-09-12, declared pre-results): the inherited repair path sent
+                # REPAIR_SYSTEM + the unparseable previous reply only — no task, no region, no
+                # file body. The repair call now inherits the SAME context as the call it
+                # repairs: the worker's own system prompt, the region's current file body and
+                # the task rules. Fairness repair, not a difficulty change.
+                repair_user = (f"You are re-emitting the complete fixed file for "
+                               f"region {region} (claim: {cl['how']}). Do not "
+                               f"invent content — the file you must fix is below; "
+                               f"only fix its bug.\n\n"
+                               f"Your file: {fname}\nCurrent content:\n"
+                               f"```python\n{src}\n```\n\n"
+                               f"Task rules:\n{R.RULES_REDACTED_DEBUG}\n\n"
+                               f"Your previous reply (unparseable — do not repeat "
+                               f"it verbatim):\n{content[:2000]}\n\n"
+                               f"Return exactly one '### FILE: {fname}' line "
+                               f"followed by a ```python fenced block containing "
+                               f"the complete fixed file. No other sections.")
+                content2, reasoning2, usage2, _n2 = R.call_model(key, w_system, repair_user)
+                usages.append(usage2)
+                repair_calls = 1
+                parsed = R.extract_file(content2, fname)
+                if parsed is not None:
+                    level = 3
+                    content = content + "\n\n[repair-reprompt applied]\n" + content2
+                    reasoning = reasoning + (reasoning2 or "")
+            round_workers.append({"worker": w, "region": region,
+                                  "claim_how": cl["how"], "file": fname,
+                                  "content": content, "reasoning": reasoning,
+                                  "usage": usage, "parsed": parsed is not None,
+                                  "absorbed": level, "repair_calls": repair_calls,
+                                  "repair_policy": "AMEND-001-context-carrying"})
+            if parsed:
+                fixed[fname] = parsed
+                files[region] = (fname, parsed)
+        worked.update(cl["region"] for cl in claims.values())
+        explored_before.append(sorted(cl["region"] for cl in claims.values()))
+        for fname, body in fixed.items():
+            (workdir / fname).write_text(body)
+        proc = subprocess.run([sys.executable, "check/check.py"], cwd=workdir,
+                              capture_output=True, text=True, timeout=200)
+        verdict = (proc.stdout + proc.stderr).strip()
+        exit_code = proc.returncode
+        passed = exit_code == 0
+        if passed:
+            for wres in round_workers:
+                hill["trails"].append({"region": wres["region"], "kind": "attract",
+                                       "strength": R.ATTRACT_STRENGTH,
+                                       "evidence": wres["worker"], "round": rnd})
+            for r in hill["regions"]:
+                r["status"] = "done"
+            queen_ledger.append({"round": rnd, "action": "Q-IDLE",
+                                 "reason": "checker PASS; attract trails reinforced"})
+        else:
+            failed_toks = verdict.lower()
+            for wres in round_workers:
+                tag = next(r["skill_tag"] for r in regions
+                           if r["label"] == wres["region"])
+                fname_l = wres["file"].lower()
+                implicated = (tag in failed_toks or fname_l.split("/")[-1].split(".")[0]
+                              in failed_toks or len(round_workers) == len(regions))
+                if implicated:
+                    hill["trails"].append({"region": wres["region"], "kind": "inhibit",
+                                           "strength": R.INHIBIT_STRENGTH,
+                                           "evidence": wres["worker"], "round": rnd})
+            queen_ledger.append({"round": rnd, "action": "Q-HOLD-PRESSURE",
+                                 "reason": f"checker FAIL ({verdict}); pressures "
+                                           "unchanged, regions stay open"})
+            for r in hill["regions"]:
+                r["claimed_by"] = None
+            # === EXP-012 HOOK (the only difference from run_exp011.run_c_debug) ===========
+            if react and rnd < max_rounds:
+                round_react[rnd] = reactivate(
+                    hill, worked, explore_budget,
+                    [w["region"] for w in round_workers], rnd)
+            # === END EXP-012 HOOK ========================================================
+        rounds.append({"round": rnd, "claims": claims, "workers": round_workers,
+                       "checker_verdict": verdict, "checker_exit": exit_code,
+                       "checker_marker": E.verdict_token(verdict),
+                       "hill_trails": list(hill["trails"]),
+                       "queen": queen_ledger[-1], "at": R.now_iso()})
+        if react and round_react.get(rnd):
+            rounds[-1]["reactivated"] = round_react[rnd]
+        if passed:
+            break
+
+    tool_calls = (sum(len(r["workers"]) for r in rounds)
+                  + sum(w.get("repair_calls", 0) for r in rounds for w in r["workers"]))
+    run_tag = f"{task_id}-{attempt}"
+    traj = {"arm": arm, "arm_kind": "colony-redacted",
+            "arm_label": (label or
+                          f"{arm}-hot (colony {E.RATIO_LABEL[ratio]} + {record['form_label']})"),
+            "task": run_tag, "model": MODEL, "lane": LANE, "key_env": keyname,
+            "date": str(date.today()), "runner": runner_name or RUNNER_NAME,
+            "budget": {"max_tool_calls": BUDGET["max_tool_calls"],
+                       "max_cost_usd": BUDGET["max_cost_usd"]},
+            "hill_start": (f"hot (inherited {inherited_txt}; decay {E.INTER_ATTEMPT_DECAY})"
+                           if not react else
+                           f"hot (inherited {inherited_txt}; decay {E.INTER_ATTEMPT_DECAY}; "
+                           f"reactivation ON, trail decay {REACT_DECAY}, "
+                           f"max {REACT_MAX_ROUNDS} rounds)"),
+            "worker_count": len(worker_ids), "worker_ids": list(worker_ids),
+            "colony_ratio": ratio, "colony_ratio_label": E.RATIO_LABEL[ratio],
+            "reactivation": bool(react), "react_decay": REACT_DECAY,
+            "worked_order": explored_before,
+            "handed_record": (None if record is None else E.handed_meta(record)),
+            "species": {w: {"skills": R.SPECIES[w], "specialty": R.SPECIALTY[w]}
+                        for w in worker_ids},
+            "harness": {"recruitment_threshold": R.RECRUITMENT_THRESHOLD,
+                        "explore_prior": R.EXPLORE_PRIOR,
+                        "inhibit_strength": R.INHIBIT_STRENGTH,
+                        "attract_strength": R.ATTRACT_STRENGTH,
+                        "max_rounds": R.MAX_ROUNDS},
+            "rounds": rounds, "tool_calls": tool_calls,
+            "usage_total": {"total_tokens": R.tokens_of(usages), "cost": R.cost_of(usages)},
+            "checker_verdict": verdict, "checker_exit": exit_code,
+            "checker_marker": E.verdict_token(verdict),
+            "queen_ledger": queen_ledger}
+    out_dir = Path(traj_dir or TRAJ)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    traj["amendment"] = "AMEND-001"
+    traj["wall_clock_s"] = round(time.time() - _T0, 2)
+    outp = out_dir / f"{arm}-{task_id}-{attempt}-mimo-v2.5.json"
+    outp.write_text(json.dumps(traj, indent=1))
+    chars = " | ".join(f"{w['worker']}={len(w['reasoning'])}"
+                       for r in rounds for w in r["workers"])
+    print(f"task={run_tag} arm={arm} ratio={E.RATIO_LABEL[ratio]} rounds={len(rounds)} "
+          f"tool_calls={tool_calls} cost={R.cost_of(usages):.6f} "
+          f"tokens={R.tokens_of(usages)} exit={exit_code} react={react}", flush=True)
+    print(f"verdict: {verdict}", flush=True)
+    print(f"trajectory: {outp} tmpdir: {tmp}", flush=True)
+    print(f"reasoning_chars: {chars}", flush=True)
+    return exit_code
+
+
+def require_dry_ok():
+    """The sequencing guard (brief section 10): no live call before the substrate is committed
+    and the whole record path has been verified at $0.00 against THIS seal."""
+    if not DRY_RECEIPT.exists():
+        raise SystemExit(
+            "REFUSING a live run: no dry verification receipt. The substrate must be committed "
+            "and the record path verified before money moves:\n"
+            "  python3 scripts/run_exp012.py --dry")
+    r = _read_json(DRY_RECEIPT)
+    if r.get("status") != "OK":
+        raise SystemExit(f"REFUSING a live run: the dry receipt says {r.get('status')!r}")
+    if r.get("freeze_hash") != seal_hash():
+        raise SystemExit("REFUSING a live run: the dry receipt was written against a different "
+                         "seal — the snapshot changed after verification. Re-run --dry.")
+    return True
+
+
+def seal_hash():
+    return hashlib.sha256((TASKS / "FREEZE.json").read_bytes()).hexdigest()
+
+
+def run_arm(arm, draw):
+    """One live run of one arm. Counters first, key last; a completed counter is never rerun."""
+    ok, why = arm_ok(arm, draw, live=True)
+    if not ok:
+        raise SystemExit(f"dispatch refused: {why}")
+    require_dry_ok()
+    spent = cumulative_spend()
+    if spent >= STOP_LINE_USD:
+        raise SystemExit(f"REFUSING a live run: cumulative spend ${spent:.4f} has reached the "
+                         f"pre-registered stop-line ${STOP_LINE_USD:.2f} (brief section 9). "
+                         "Exceeding it needs sign-off (LAB_RULES section 9).")
+    ctr = counter_path(arm, draw)
+    if ctr.exists():
+        c = _read_json(ctr)
+        if c.get("status") == "done" and have_traj(arm, draw):
+            raise SystemExit(f"REFUSING to re-run {arm} draw {draw}: the counter says done and "
+                             f"{traj_name(arm, draw)} exists. A completed run is evidence; "
+                             "re-running it would double-spend and destroy a record.")
+        if c.get("status") == "started":
+            print(f"WARNING: {arm} draw {draw} has a 'started' counter with no trajectory — "
+                  "the previous attempt died mid-flight. Re-running it may double-spend that "
+                  "draw; the retry is recorded in the counter.", flush=True)
+            c["attempts"] = int(c.get("attempts", 1)) + 1
+    else:
+        c = {"arm": arm, "draw": draw, "experiment": "EXP-012", "attempts": 1}
+    c.update({"status": "started", "started_at": R.now_iso(),
+              "model": MODEL, "lane": LANE, "snapshot": SNAPSHOT,
+              "spent_before_usd": round(spent, 6)})
+    _write_json(ctr, c)
+
+    key, keyname = E.load_lane_key()
+    task_src = frozen_task_src()
+    regions = E.regions_of(task_src)
+    record = None
+    inherited = None
+    seed = None
+    if arm != COLD_ARM:
+        cold = load_traj(COLD_ARM, draw)
+        rho, record = extract_rho(draw, task_src, regions)
+        print(f"HANDED RECORD draw {draw}: form={record['form']} "
+              f"rho={rho['properties']} payload_chars={record['payload_chars']} "
+              f"hash={rho['handed_record_hash'][:20]}…", flush=True)
+        if arm in COLONY_ARMS:
+            seed = seed_hill(draw, cold["content"], regions, task_src)
+            inherited = seed["trails"]
+            print(f"SEEDED HILL draw {draw}: {len(inherited)} inhibit trail(s), "
+                  f"0 attract, {len(seed['artifacts'])} read-only artifact(s)", flush=True)
+
+    e_name = f"{arm if arm != REACT else 'C_react'}-{TASK_ID}-{ATTEMPT}-mimo-v2.5.json"
+    raw_path = TRAJ / e_name
+    if raw_path.exists():
+        # A trajectory under the frozen runner's own name from a previous attempt means a run
+        # died between its write and its relocation. Never delete it: park it under an orphan
+        # name and carry on (the counter file is the record of what was spent).
+        orphan = TRAJ / f"_orphan-{int(time.time())}-{e_name}"
+        raw_path.replace(orphan)
+        print(f"WARNING: parked a stale trajectory at {orphan.name} before this run.", flush=True)
+    if KIND[arm] == "solo":
+        with redirect_frozen_traj(TRAJ):
+            rc = E.run_a_debug(TASK_ID, ATTEMPT, arm, key, keyname, task_src, record)
+    elif arm == TREATMENT:
+        with redirect_frozen_traj(TRAJ):
+            rc = E.run_c_debug(TASK_ID, ATTEMPT, "C_single", key, keyname, task_src,
+                               record, inherited)
+    else:
+        rc = run_colony(TASK_ID, ATTEMPT, REACT, key, keyname, task_src, record, inherited,
+                        react=True, label=ARM_LABEL[REACT])
+
+    dst = relocate(raw_path, traj_path(arm, draw))
+    t = _read_json(dst)
+    t["experiment"] = "EXP-012"
+    t["draw"] = draw
+    t["arm"] = arm
+    t["arm_label"] = ARM_LABEL[arm]
+    t["exp012"] = {"snapshot": SNAPSHOT, "brief": "experiments/EXP-012/brief.md (2026-09-12)",
+                   "arm": arm, "draw": draw, "kind": KIND[arm],
+                   "reactivation": bool(arm == REACT), "record_form": RECORD_FORM,
+                   "seeded_hill": seed, "rho": (None if record is None else record["rho"])}
+    _write_json(dst, t)
+
+    rec = derive_record(dst, task_src, write_into=dst)
+    E._emit_hill_events(dst)
+    c.update({"status": "done", "finished_at": R.now_iso(), "checker_exit": rc,
+              "checker_state": rec["checker_state"], "failure_mode": rec["failure_mode"],
+              "conversion": rec["conversion"], "cost_usd": rec["cost_usd"],
+              "tool_calls": rec["tool_calls"], "rounds": rec["rounds"],
+              "wall_clock_s": rec["wall_clock_s"]})
+    _write_json(ctr, c)
+    assert_seed_identical(draw)
+    print(f"RECORDED {dst.name}: state={rec['checker_state']} mode={rec['failure_mode']} "
+          f"conversion={rec['conversion']} failing={rec['failing_properties']} "
+          f"replay_agrees={rec['replay_agrees']} cost=${rec['cost_usd']:.6f} "
+          f"calls={rec['tool_calls']} rounds={rec['rounds']}", flush=True)
+    print(f"SPEND so far: ${cumulative_spend():.6f} of the ${STOP_LINE_USD:.2f} stop-line; "
+          f"next: python3 scripts/run_exp012.py --status", flush=True)
+    return rc
+
+
+# ------------------------------------------------------------------ A-0 admission ---
+
+def probe_blocks(props):
+    """The five probe records, DERIVED from draws 1-5's own cold records (brief section 7.1)."""
+    probes = []
+    for d in range(1, PROBE_DRAWS + 1):
+        if not have_traj(COLD_ARM, d):
+            raise RuntimeError(f"draw {d} has no cold source yet — the probe block needs the "
+                               f"first {PROBE_DRAWS} draws' cold runs")
+        rec = load_traj(COLD_ARM, d).get("record_012")
+        if not rec:
+            raise RuntimeError(f"draw {d}'s cold trajectory carries no recorded reading")
+        probes.append({
+            "task": TASK_ID, "draw": d, "date": load_traj(COLD_ARM, d).get("date"),
+            "checker_state": rec["checker_state"], "checker_token": rec["checker_token"],
+            "checker_exit": rec["checker_exit"], "failure_mode": rec["failure_mode"],
+            "recorded_vector": dict(rec["recorded_vector"]),
+            "core_property_failed": (not rec["recorded_vector"][CORE_PROPERTY]),
+            "cost_usd": rec["cost_usd"], "tool_calls": rec["tool_calls"],
+            "checker_tail": (rec.get("verdict_tail") or "")[-200:],
+        })
+    return probes
+
+
+def derive_baseline(probes):
+    """The gate's own arithmetic, restated here once so the file is derived, never asserted."""
+    pf = sum(1 for p in probes if p["failure_mode"] == "PROPERTY")
+    cf = sum(1 for p in probes if p["failure_mode"] == "PROPERTY"
+             and not p["recorded_vector"][CORE_PROPERTY])
+    coll = sum(1 for p in probes if p["failure_mode"] == "COLLECTION")
+    crashed = sum(1 for p in probes if p["checker_state"] == "CRASHED")
+    admitted = pf >= 3 and cf >= 3
+    baseline = (BASELINE_FAIL if admitted else
+                (BASELINE_PASS if pf < 3 else BASELINE_SHAPE))
+    detail = (f"probes: PROPERTY-level {pf}/{PROBE_DRAWS} (need >=3), core property in "
+              f"{cf}/{PROBE_DRAWS} PROPERTY-level failing sets (need >=3), COLLECTION {coll}, "
+              f"CRASHED {crashed}; baseline={baseline}")
+    return admitted, baseline, detail
+
+
+def admission(write=True):
+    props = D.properties(frozen_task_src())
+    probes = probe_blocks(props)
+    admitted, baseline, detail = derive_baseline(probes)
+    print(f"A-0 ADMISSION (EXP-012, snapshot {SNAPSHOT})")
+    for p in probes:
+        print(f"  draw {p['draw']}: {p['checker_state']:8} mode={str(p['failure_mode']):10} "
+              f"core_failed={p['core_property_failed']} "
+              f"failing={[q.split('_')[1] for q in props if not p['recorded_vector'][q]]} "
+              f"cost=${p['cost_usd']:.6f}")
+    print(f"  -> {detail}")
+    print(f"  -> {'ADMITTED — the hot phases may start' if admitted else 'NOT ADMITTED — INCONCLUSIVE (exit 4); the finding is a diagnostic'}")
+    if write:
+        _write_json(PROBES / "a0_admission.json",
+                    {"snapshot": SNAPSHOT, "probes": probes, "admitted": admitted,
+                     "cold_baseline": baseline, "detail": detail,
+                     "rule": "brief section 6.1 (>=3/5 PROPERTY-level AND the core property in "
+                             ">=3/5 of them)", "at": R.now_iso(),
+                     "cost_usd": round(sum(p["cost_usd"] for p in probes), 6)})
+    return 0 if admitted else 4
+
+
+# ------------------------------------------------------------------------ scoring ---
+
+def score(cohort="primary"):
+    res = _read_json(EXP / "results.template_012.json")
+    res.pop("_comment", None)
+    props = D.properties(frozen_task_src())
+    n_want = DRAWS_PRIMARY if cohort == "primary" else DRAWS_COHORT2
+    probes = probe_blocks(props)
+    admitted, baseline, detail = derive_baseline(probes)
+    res["meta"].update({
+        "date": str(date.today()), "runner": RUNNER_NAME + f" (lane {LANE} / {MODEL})",
+        "cohort": cohort, "n_draws": n_want, "snapshot": SNAPSHOT,
+        "core_property": CORE_PROPERTY, "cold_baseline": {TASK_ID: baseline},
+        "a0_probes": probes, "admitted_tasks": [TASK_ID] if admitted else [],
+        "parked_tasks": [] if admitted else [TASK_ID],
+        "a0_detail": detail,
+    })
+    missing = [f"{a}-draw{d:02d}" for d in range(1, n_want + 1) for a in ARMS
+               if not have_traj(a, d)]
+    if missing:
+        raise RuntimeError(f"cannot score {cohort}: missing {len(missing)} trajectory(ies), "
+                           f"first {missing[:6]} — a partial phase is not a verdict")
+    draws = {}
+    for d in range(1, n_want + 1):
+        cold_rec = load_traj(COLD_ARM, d)["record_012"]
+        rho = load_traj(COLD_ARM, d)["exp012"]["rho"] if cold_rec["failure_mode"] == "PROPERTY" \
+            else {"applicable": False, "properties": [], "assertion": "",
+                  "sentinel_absent": True, "handed_record_hash": None}
+        if rho.get("handed_record_hash") is None:
+            rho = {"applicable": False, "properties": [], "assertion": "",
+                   "sentinel_absent": True, "handed_record_hash": "sha256:" + "0" * 64}
+        hot = {}
+        for arm in HOT_ARMS:
+            rec = load_traj(arm, d)["record_012"]
+            out = {k: rec[k] for k in (
+                "checker_state", "checker_token", "checker_exit", "success", "conversion",
+                "failure_mode", "recorded_exit", "recorded_vector", "replayed_exit",
+                "replayed_vector", "cost_usd", "tool_calls", "rounds", "wall_clock_s",
+                "useful_artifacts_per_s", "reasoning_coverage", "duplication",
+                "unsupported_completions", "diversity", "unemitted_claims",
+                "unemitted_reclaims")}
+            out["handed_record_hash"] = rho["handed_record_hash"]
+            hot[arm] = out
+        draws[str(d)] = {"rho": rho,
+                         "cold": {COLD_ARM: {k: cold_rec[k] for k in (
+                             "checker_state", "checker_token", "checker_exit", "success",
+                             "conversion", "failure_mode", "recorded_exit",
+                             "recorded_vector", "replayed_exit", "replayed_vector",
+                             "cost_usd", "tool_calls", "rounds", "wall_clock_s",
+                             "useful_artifacts_per_s", "reasoning_coverage", "duplication",
+                             "unsupported_completions", "diversity", "unemitted_claims",
+                             "unemitted_reclaims")}},
+                         "hot": hot}
+    res["tasks"] = {TASK_ID: {"draws": draws}}
+    spend = cumulative_spend()
+    res["meta"]["cumulative_spend_usd"] = round(spend, 6)
+    res["_comment"] = (
+        "EXP-012 results.json (LIVE). Every value read from experiments/EXP-012/trajectories/"
+        "*.json, where it was recorded at the recording site by scripts/run_exp012.py: the "
+        "vector, failure_mode and assertion come from re-running the frozen checker over the "
+        "files the arm itself emitted (diag_exp012.replay), the verdict state from the "
+        "trajectory's own evidence through the frozen token guard (no token = CRASHED, never a "
+        "FAIL). UNIT OF ANALYSIS = THE DRAW: one cold source (A_cold, also that draw's rho "
+        "source) plus three hot arms. PRIMARY ENDPOINT = CORE CONVERSION (the arm's final state "
+        "passes test_iii_transient_failure_still_commits_once); 'success' stays the unchanged "
+        "solve rule (checker exit 0). H-4e re-derives every trajectory independently at gate "
+        "time and parks on any disagreement.")
+    _write_json(EXP / "results.json", res)
+    print(json.dumps({"cohort": cohort, "n_draws": n_want, "cold_baseline": baseline,
+                      "admitted": admitted, "cumulative_spend_usd": res["meta"]
+                      ["cumulative_spend_usd"], "a0_detail": detail}, indent=1))
+    print("NEXT: python3 experiments/EXP-012/benchmark_gate_012.py")
+    return 0
+
+
+# ---------------------------------------------------------------- status (no cost) ---
+
+def status():
+    print(f"EXP-012 status — snapshot {SNAPSHOT}, model {MODEL}, stop-line ${STOP_LINE_USD:.2f}")
+    for arm in ARMS:
+        have = [d for d in range(1, DRAWS_COHORT2 + 1) if have_traj(arm, d)]
+        print(f"  {arm:12} {len(have)} run(s): {have if have else '-'}")
+    admitted, detail = admission_state()
+    print(f"  A-0: {admitted} ({detail or 'not rendered'})")
+    print(f"  dry receipt: {'OK' if DRY_RECEIPT.exists() else 'MISSING'} "
+          f"({DRY_RECEIPT.relative_to(LAB)})")
+    print(f"  spend so far: ${cumulative_spend():.6f}")
+    nxt = []
+    colds = admitted_draws()
+    if len(colds) < PROBE_DRAWS:
+        nxt.append(f"run the cold source for draws {len(colds) + 1}..{PROBE_DRAWS} "
+                   "(Phase A, ~$0.012), then --admission")
+    elif admitted is None:
+        nxt.append("render the admission verdict: --admission")
+    elif not admitted:
+        nxt.append("A-0 unmet: the experiment parks with the diagnostic as its finding")
+    else:
+        gaps = [f"{a} draw {d}" for d in range(1, DRAWS_PRIMARY + 1) for a in HOT_ARMS
+                if not have_traj(a, d)]
+        nxt.append(f"{len(gaps)} hot run(s) outstanding, first {gaps[:3]}" if gaps
+                   else "--score, then the gate")
+    print("  next: " + "; ".join(nxt))
+    return 0
+
+
+# ------------------------------------------------- the zero-cost dry verification ---
+
+def _gate_exit(results_path):
+    """Run the pre-registered gate exactly as the operator would (its own exit code).
+
+    The gate lives beside the experiment, not in scripts/, so it is loaded by path (the same
+    way design/make_fixtures_012.py loads it) — never edited, never re-implemented.
+    """
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("benchmark_gate_012",
+                                                  EXP / "benchmark_gate_012.py")
+    G = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(G)
+    saved = sys.argv
+    try:
+        sys.argv = [str(EXP / "benchmark_gate_012.py"), str(results_path)]
+        return G.main()
+    finally:
+        sys.argv = saved
+
+
+def dry():
+    """ZERO live calls, no lane key, no network. Exercises the WHOLE record path on /tmp
+    fixtures: the seal, the redaction and the verdict guard, the frozen checker, the replay
+    instrument, the reactivation rule, the dispatch rule, the record producer and the gate's
+    reading of that record."""
+    t0 = time.monotonic()
+    problems = []
+    checks = []
+
+    def note(msg):
+        print(f"  . {msg}")
+        checks.append(msg)
+
+    # 1. the seal: EXP-011 INTACT + the copy byte-identical + EXP-012's own seal on the copy
+    probs = FZ.source_problems()
+    if probs:
+        problems += [f"provenance: {p}" for p in probs]
+    rc = FZ.verify(TASKS)
+    if rc != 0:
+        problems.append("seal: EXP-012's own FREEZE.json does not cover the copy")
+    note(f"seal: EXP-011 INTACT + copy byte-identical + EXP-012 seal INTACT "
+         f"({len(_read_json(TASKS / 'FREEZE.json')['snapshots'][SNAPSHOT]['files'])} files)")
+
+    # 2. redaction + the trap guard
+    raw = (frozen_task_src() / "TASK.md").read_text()
+    if TRAP_SENTINEL not in raw:
+        problems.append("TASK.md carries no redactable trap sentinel")
+    if TRAP_SENTINEL in R.redact_trap(raw):
+        problems.append("redaction left the sentinel in the prompt")
+    try:
+        E.check_no_trap(f"x {TRAP_SENTINEL} y", "dry")
+        problems.append("the trap guard accepted a sentinel-bearing string")
+    except AssertionError:
+        pass
+    note("redaction drops the trap sentinel from every prompt; the guard rejects it")
+
+    # 3. the frozen snapshot must still render its own FAIL token, inside the cap
+    tmp = Path(tempfile.mkdtemp(prefix="exp012-dry-frozen-"))
+    try:
+        wd = tmp / TASK_ID
+        shutil.copytree(frozen_task_src(), wd)
+        t1 = time.monotonic()
+        try:
+            verdict, rc0 = D.run_frozen_checker(wd)
+        except subprocess.TimeoutExpired:
+            raise SystemExit("DRY: HOST-STARVED — the frozen checker exceeded its cap; no "
+                             "substrate signal, no verdict. Re-run when the host is quieter.")
+        wall = time.monotonic() - t1
+        tok = E.verdict_token(verdict)
+        if tok is None:
+            raise SystemExit(f"DRY: HOST-STARVED — the frozen checker rendered no verdict "
+                             f"(rc={rc0}); re-run when quieter.")
+        if rc0 == 0:
+            problems.append("the frozen snapshot PASSES its own checker (not a trap)")
+        note(f"frozen {SNAPSHOT}: checker rc={rc0} token={tok} in {wall:.1f}s "
+             "(the trap still fails; no live call)")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    # 4. the replay instrument's own receipt (its self-test on EXP-011's corpus)
+    st = PROBES / "diag_exp012_selftest.json"
+    if not st.exists():
+        problems.append("no replay self-test receipt — run python3 scripts/diag_exp012.py "
+                        "--selftest (it must reproduce EXP-011's corpus)")
+    else:
+        s = _read_json(st)
+        if s.get("replay_and_token_agree") != s.get("trajectories"):
+            problems.append(f"the replay instrument's self-test is not clean: "
+                            f"{s.get('replay_and_token_agree')}/{s.get('trajectories')}")
+        note(f"replay instrument self-test: {s.get('replay_and_token_agree')}/"
+             f"{s.get('trajectories')} EXP-011 trajectories reproduced (H-4e's floor)")
+
+    # 5. the reactivation rule, offline against the frozen claim physics
+    rc = react_check()
+    note(f"reactivation rule self-test: {'OK' if rc == 0 else 'FAILED'} (control single-pass, "
+         f"react arm exactly {REACT_MAX_ROUNDS} rounds, no attract trail, deterministic)")
+    if rc != 0:
+        problems.append("the reactivation rule's offline self-test failed")
+
+    # 5b. the copied colony loop's faithfulness (stubbed model, $0.00, no key read)
+    rc = equivalence_check()
+    note(f"copied colony loop faithfulness: {'OK' if rc == 0 else 'FAILED'} (field-for-field "
+         "equal to the frozen runner with the hook off)")
+    if rc != 0:
+        problems.append("the copied colony loop is not equivalent to the frozen runner")
+
+    # 6. the dispatch rule, offline
+    rc = dispatch_check()
+    note(f"dispatch rule self-test: {'OK' if rc == 0 else 'FAILED'} (in-phase accepted, "
+         "out-of-phase rejected)")
+    if rc != 0:
+        problems.append("the dispatch rule's offline self-test failed")
+
+    # 7. THE RECORD PATH on /tmp fixtures: real recorded emissions, a /tmp snapshot copy,
+    #    the runner's own producer, and the pre-registered gate reading the result.
+    fx = Path(tempfile.mkdtemp(prefix="exp012-dry-recordpath-"))
+    try:
+        fxtasks = fx / "tasks"
+        shutil.copytree(TASKS / SNAPSHOT, fxtasks / SNAPSHOT)
+        fxtraj = fx / "traj"
+        fxtraj.mkdir(parents=True)
+        src_traj = LAB / "experiments" / "EXP-011" / "trajectories"
+        fixtures = {"A_cold": "A_R1-J-01-attempt-2-mimo-v2.5.json",       # a solo on this snapshot
+                    "A_R1": "A_R2-J-01-attempt-2-mimo-v2.5.json",         # a second solo stream
+                    "C_single_R1": "C_single-J-01-attempt-2-mimo-v2.5.json",
+                    "C_react_R1": "C_single-J-01-attempt-2-mimo-v2.5.json"}
+        task_src = fxtasks / SNAPSHOT
+        recs = {}
+        for arm, fname in fixtures.items():
+            dst = fxtraj / f"fx-{arm}.json"
+            shutil.copyfile(src_traj / fname, dst)
+            recs[arm] = derive_record(dst, task_src, write_into=dst)
+            note(f"fixture {arm:12} <- {fname}: state={recs[arm]['checker_state']} "
+                 f"mode={recs[arm]['failure_mode']} vector_failing="
+                 f"{[p.split('_')[1] for p in recs[arm]['failing_properties']] or '-'} "
+                 f"replay_agrees={recs[arm]['replay_agrees']}")
+        if not all(r["replay_agrees"] for r in recs.values()):
+            problems.append("the record path's replay disagrees with a recorded exit on a "
+                            "/tmp fixture")
+        if recs[COLD_ARM]["failure_mode"] != "PROPERTY":
+            problems.append("the fixture cold source is not PROPERTY-level; the record path "
+                            "was not exercised on an admitted draw")
+        if not recs[COLD_ARM]["assertion_line"].startswith("E "):
+            problems.append("no 'E ' assertion line recovered for the rho block")
+        # the handed record: built only from the draw's own cold reading, identical across arms
+        props = D.properties(task_src)
+        failing = [p for p in props if not recs[COLD_ARM]["recorded_vector"][p]]
+        rho_props = [f"{SPEC_REL}::{p}" for p in failing]
+        payload = E.check_no_trap("FAILING REQUIREMENT (fixture; nothing authored):\n"
+                                  f"PROPERTY: {'; '.join(rho_props)}\n"
+                                  f"ASSERTION: {recs[COLD_ARM]['assertion_line'][:240]}",
+                                  "dry fixture rho")
+        h = sha256_text(payload)
+        if TRAP_SENTINEL in payload:
+            problems.append("the handed record carries the trap sentinel")
+        note(f"handed record: {len(rho_props)} named propert(y/ies), {len(payload)} chars, "
+             f"hash {h[:20]}…, sentinel absent")
+        # a full 15-draw results file built from the produced records
+        draws = {}
+        for d in range(1, DRAWS_PRIMARY + 1):
+            hot = {}
+            for arm in HOT_ARMS:
+                out = {k: recs[arm][k] for k in (
+                    "checker_state", "checker_token", "checker_exit", "success", "conversion",
+                    "failure_mode", "recorded_exit", "recorded_vector", "replayed_exit",
+                    "replayed_vector", "cost_usd", "tool_calls", "rounds", "wall_clock_s",
+                    "useful_artifacts_per_s", "reasoning_coverage", "duplication",
+                    "unsupported_completions", "diversity", "unemitted_claims",
+                    "unemitted_reclaims")}
+                out["handed_record_hash"] = h
+                hot[arm] = out
+            cold = {k: recs[COLD_ARM][k] for k in (
+                "checker_state", "checker_token", "checker_exit", "success", "conversion",
+                "failure_mode", "recorded_exit", "recorded_vector", "replayed_exit",
+                "replayed_vector", "cost_usd", "tool_calls", "rounds", "wall_clock_s",
+                "useful_artifacts_per_s", "reasoning_coverage", "duplication",
+                "unsupported_completions", "diversity", "unemitted_claims",
+                "unemitted_reclaims")}
+            draws[str(d)] = {"rho": {"applicable": True, "properties": rho_props,
+                                     "assertion": recs[COLD_ARM]["assertion_line"][:240],
+                                     "sentinel_absent": True, "handed_record_hash": h},
+                             "cold": {COLD_ARM: cold}, "hot": hot}
+        probes = [{"task": TASK_ID, "draw": d, "date": "FIXTURE", "checker_state":
+                   recs[COLD_ARM]["checker_state"], "checker_token":
+                   recs[COLD_ARM]["checker_token"], "checker_exit":
+                   recs[COLD_ARM]["checker_exit"], "failure_mode":
+                   recs[COLD_ARM]["failure_mode"], "recorded_vector":
+                   dict(recs[COLD_ARM]["recorded_vector"]), "core_property_failed":
+                   (not recs[COLD_ARM]["recorded_vector"][CORE_PROPERTY]), "cost_usd":
+                   recs[COLD_ARM]["cost_usd"], "tool_calls": recs[COLD_ARM]["tool_calls"],
+                   "checker_tail": (recs[COLD_ARM]["verdict_tail"] or "")[-200:]}
+                  for d in range(1, PROBE_DRAWS + 1)]
+        admitted, baseline, detail = derive_baseline(probes)
+        fx_res = {"_fixture": ("EXP-012 record-path fixture (built in /tmp by scripts/"
+                               "run_exp012.py --dry; NOT a live record, no draw scored)"),
+                  "meta": {"date": str(date.today()), "model": MODEL + " (fixture)",
+                           "runner": RUNNER_NAME + " (dry fixture)", "cohort": "primary",
+                           "n_draws": DRAWS_PRIMARY, "snapshot": SNAPSHOT,
+                           "core_property": CORE_PROPERTY,
+                           "cold_baseline": {TASK_ID: baseline}, "a0_probes": probes,
+                           "admitted_tasks": [TASK_ID] if admitted else [],
+                           "parked_tasks": [] if admitted else [TASK_ID],
+                           "cumulative_spend_usd": 0.0},
+                  "tasks": {TASK_ID: {"draws": draws}}}
+        p = fx / "results_fixture.json"
+        _write_json(p, fx_res)
+        first = _gate_exit(p)
+        second = _gate_exit(p)
+        note(f"gate on the produced record: exit={first} (repeat {second}) — a verdict, "
+             "not a schema error")
+        if first == 3:
+            problems.append("the gate rejected the runner's own produced record (exit 3)")
+        if first != second:
+            problems.append("the gate is not deterministic on the produced record")
+        bad = json.loads(json.dumps(fx_res))
+        bad["tasks"][TASK_ID]["draws"]["4"]["hot"][TREATMENT]["conversion"] = 1 - \
+            bad["tasks"][TASK_ID]["draws"]["4"]["hot"][TREATMENT]["conversion"]
+        p2 = fx / "results_fixture_corrupt.json"
+        _write_json(p2, bad)
+        if _gate_exit(p2) != 3:
+            problems.append("the gate did not refuse a corrupted record (the schema must bite)")
+        note("a corrupted copy of the same record is refused (exit 3) — the schema bites")
+    finally:
+        shutil.rmtree(fx, ignore_errors=True)
+
+    ok = not problems
+    _write_json(DRY_RECEIPT, {"status": "OK" if ok else "PROBLEMS", "at": R.now_iso(),
+                              "freeze_hash": seal_hash(), "seconds": round(time.monotonic() - t0, 1),
+                              "checks": checks, "problems": problems})
+    if problems:
+        print("DRY CHECK: PROBLEMS")
+        for pr in problems:
+            print(f"  ! {pr}")
+        return 1
+    print("DRY CHECK: OK — ZERO live calls, no lane key read, no network. The seal is intact "
+          "and the copy is provable; the trap still fails; the replay instrument reproduces "
+          "EXP-011's corpus; the reactivation and dispatch rules pass their offline self-tests; "
+          "and the whole record path (real emissions -> frozen checker -> vector + failure_mode "
+          "-> rho -> handed record -> results.json -> pre-registered gate) runs end to end and "
+          "is refused when corrupted. The receipt is written for the live runs' guard.")
+    return 0
+
+
+# -------------------------------------------------------------------------- main ---
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    if args[0] == "--dry":
+        return dry()
+    if args[0] == "--dispatch-check":
+        return dispatch_check()
+    if args[0] == "--react-check":
+        return react_check()
+    if args[0] == "--admission":
+        return admission()
+    if args[0] == "--status":
+        return status()
+    if args[0] == "--score":
+        return score(args[1] if len(args) > 1 else "primary")
+    if len(args) >= 2:
+        try:
+            draw = int(args[1])
+        except ValueError:
+            raise SystemExit(f"draw must be an integer, got {args[1]!r}")
+        return run_arm(args[0], draw)
+    raise SystemExit(f"unknown invocation {args!r} (see --help)")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
