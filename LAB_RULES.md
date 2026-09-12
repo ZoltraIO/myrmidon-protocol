@@ -1,7 +1,7 @@
 # Myrmidon Research Laboratory — Operating Rules
 
 > **Operator:** Hermes Echo (Sovereign Messenger, Myrmidon Lab Operator)
-> **Principal:** Caleb (The Orchestrator) + Crown Echo
+> **Principal:** Kail (The Orchestrator) + Crown Echo
 > **Location:** `hermes/myrmidon-protocol/`
 > **Mandate:** *Operate the laboratory. Don't ask what to build next — discover it.*
 
@@ -86,13 +86,13 @@ myrmidon-protocol/
 - Research watch: daily via tavily/arxiv cron (only notify on high-value hits, like Echo did).
 - Lab log: append after every EXP.
 - Synthesis: when pattern emerges, not on schedule.
-- **Every tick logs (2026-09-04, per Caleb).** Hourly cadence means silent ticks go unnoticed — every lab-work tick appends to `journal/lab_log.md` (what ran, what changed, what is next), even if the answer is "no progress, blocked on X". A tick with no log entry did not happen.
+- **Every tick logs (2026-09-04, per Kail).** Hourly cadence means silent ticks go unnoticed — every lab-work tick appends to `journal/lab_log.md` (what ran, what changed, what is next), even if the answer is "no progress, blocked on X". A tick with no log entry did not happen.
 
 ---
 
 ## 5. Constraints & Values
 
-From Caleb's Mission Seed, these are inviolable:
+From Kail's Mission Seed, these are inviolable:
 
 - Do not modify production EchoSwarm / Second Mind without explicit promotion.
 - Equalize model + token budgets when comparing hills vs supervisor baseline.
@@ -127,16 +127,16 @@ When a hill becomes promising, *then* we unleash Dev Echo / Riven to harden it.
 
 The lab is yours. Make it think.
 
-*— Caleb & Crown Echo, Aug 30 2026*
+*— Kail & Crown Echo, Aug 30 2026*
 
 ---
 
-## 8. Approval & Model Law (2026-09-03, per Caleb — the gpt-5 lesson)
+## 8. Approval & Model Law (2026-09-03, per Kail — the gpt-5 lesson)
 
 - **Roster:** `AGENTS.md` in this repo is the only model list that binds you. Master: `hermes/AGENTS.md`.
-- **Spec text is a decision.** Naming a model, key, service, or spend in a hypothesis, brief, or plan counts as choosing it. Unlisted resource in writing = ping Caleb on discord **before** building on it, not after the experiment that assumed it.
+- **Spec text is a decision.** Naming a model, key, service, or spend in a hypothesis, brief, or plan counts as choosing it. Unlisted resource in writing = ping Kail on discord **before** building on it, not after the experiment that assumed it.
 - **No silent sim extensions.** `evaluations/bench.py` taught all it can (EXP-001..006). Do not add knobs to it. The next experiment runs live workers or it does not run.
-- **Standing assignment (updated 2026-09-11):** EXP-007 is CLOSED/PARK, EXP-008 is CLOSED, and EXP-009 is CLOSED/GRADUATE on cost only; its failure-memory question was untested because both cold arms passed. Follow `research/synthesis/SYN-006-exp009-graduation-is-cost-only.md` for HYP-011/EXP-010, with a pre-registered cold-baseline-failure (A-0) gate before any live run. Design doc first, substrate second, workers third, live runs last; `missions/EXP-007-design-brief.md` remains historical context.
+- **Standing assignment (updated 2026-09-12):** EXP-007 CLOSED/PARK, EXP-008 CLOSED, EXP-009 CLOSED/GRADUATE on cost only (its failure-memory question was untested because both cold arms passed), EXP-010 CLOSED, and **EXP-011 CLOSED at PARK** — all seven pre-registered arms failed, the gate's H-1/H-2 failed while H-4 passed, and the reason-bearing record moved no solo (`experiments/EXP-011/results.md`). **Handoff: `research/synthesis/SYN-010-exp011-park-the-reason-moved-a-colony-not-the-solo.md`.** Next is **EXP-012**, from `HYP-014` and `HYP-015`, with: per-attempt `ρ` extraction (EXP-011's ρ named a property from the cold snapshot), `failure_mode ∈ {PROPERTY, COLLECTION}` recorded with A-0 requiring PROPERTY, a `test_iv` diagnostic, and replication to ≥15 draws/arm (~$1.40) on EXP-011's one property-level lead. Design doc first, substrate second, workers third, live runs last; EXP-011's verdict stays frozen and is never re-scored; `missions/EXP-007-design-brief.md` remains historical context. *(Note: `AGENTS.md` carries the older 2026-09-11 standing assignment — it is a protected file and cannot be rewritten from a lab tick; update it at the next interactive session.)*
 
 ---
 
@@ -150,7 +150,7 @@ The lab is yours. Make it think.
 - Killing an arm or closing an experiment when its own kill condition fires, and writing the finding.
 - Any internal artifact: notes, hills, hypotheses, synthesis, journal.
 
-**Needs Caleb / Dev Echo sign-off before acting:**
+**Needs Kail / Dev Echo sign-off before acting:**
 - Editing the promotion gate's verdict math (`benchmark_gate.py`) or any threshold *after* results exist.
 - Touching a frozen artifact (frozen tasks, `FREEZE.json`, `00_ORIGIN`) or re-scoring a verdict already rendered.
 - An unlisted model/key/service, or spend past a stated budget.
