@@ -30,6 +30,23 @@ is then indistinguishable from memory. Costs ~$0.011 per candidate task. Applied
 *evidence about the trap* (5 probes, all recorded) but **not** as a retroactive admission change —
 EXP-011's pre-registered single-FAIL rule stands for EXP-011.
 
+**Amendment (2026-09-12, from the EXP-011 probe replicates — see
+`experiments/EXP-011/probes/cold_probe_replicate_analysis.md`).** A FAIL counts toward the ≥3/5
+only if it is a **PROPERTY-level FAIL**: the frozen checker ran its load-bearing assertion and it
+failed. A FAIL whose own output is a **collection error** (`ERROR collecting <spec>` /
+`Interrupted: N error during collection` — e.g. the worker emitted a self-referential import) is a
+FAIL of the *emission*, not of the property, and the trap was never reached. Measured on J-01's five
+replicates: **5/5 token-verified FAILs, 4/5 PROPERTY-level** (replicate 4 was a collection error).
+The verdict-evidence guard (`checker_state()`: a crash — no token — is void) does not catch this,
+because a collection error *does* render a legitimate `J01A1-FAIL` with a non-zero exit; the token
+and the exit code agree.
+
+Instrument change this implies (recording only, no threshold, no gate math, no difficulty change;
+to land in the EXP-012 runner, not retro-fitted into EXP-011's dry-verified runner): record
+`failure_mode ∈ {PROPERTY, COLLECTION}` at the recording site, derived from the checker's own
+output, and require **PROPERTY** for A-0 admission. Until it lands, the classification is done
+analyst-side from the recorded `checker.output_tail`, which is deterministic and costs nothing.
+
 ## 4. Task calibration to a 0.40–0.70 sovereign band
 
 The sovereign scored 1.00 on every closed task family. When one cheap inference solves a task
