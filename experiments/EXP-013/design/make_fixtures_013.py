@@ -21,7 +21,10 @@ Every boundary case the registration names is here:
   * and the schema errors that must exit 3 rather than yield a verdict (a declared-admitted set
     that disagrees with the probes, a mode on a PASS run, a conversion that disagrees with the
     vector, a missing draw, an authored rho, a drifted r4 hash, drifted geometry, a leaked
-    sentinel, a null per-call token list, an UNEMITTED count with no itemised evidence).
+    sentinel, a null per-call token list, an UNEMITTED count with no itemised evidence, and — added
+    with amendment-004 — the two CRASHED routes: the live void shape (no verdict token) and a
+    CRASHED state beside a token. Both are schema errors, which is why a host-caused void on any
+    arm voids the whole corpus's verdict rather than contributing a union satisfaction.
 
 Property ids come from the frozen spec through the gate's own `properties()` (one source of
 truth), so a fixture cannot disagree with the checker that renders it.
@@ -450,6 +453,31 @@ def main():
     d = r["tasks"]["J-01"]["draws"]["6"]["hot"]["R4"]
     d["unemitted_claims"] = 2       # a count with no itemised evidence
     out.append(write("results_fixture_error_unemitted_count_mismatch.json", r))
+
+    # --- 29-30. the CRASHED routes (amendment-004, 2026-09-13): the gate's own CRASHED state is
+    #        UNREACHABLE — every CRASHED record is a schema error, by two independent clauses — so
+    #        a host-caused void on any arm (hot or cold) voids the WHOLE corpus's verdict (exit 3).
+    #        Fixture 29 is the LIVE void shape exactly (`R3` d6: no verdict token, exit 1, the
+    #        runner's vacuous ALL-TRUE vector, `failure_mode` null).
+    def crashed_void(r):
+        rec_ = r["tasks"]["J-01"]["draws"]["6"]["hot"]["R3"]
+        rec_.update({"checker_state": "CRASHED", "checker_token": None, "checker_exit": 1,
+                     "recorded_exit": 1, "replayed_exit": 1, "success": 0, "conversion": 0,
+                     "failure_mode": None})
+        rec_["recorded_vector"] = {p: True for p in PROPS}
+        rec_["replayed_vector"] = dict(rec_["recorded_vector"])
+    out.append(write("results_fixture_error_crashed_void_control.json", build(
+        15, cold_fails, {"C1_field": arm(0), "R3": arm(0), "R4": arm(5)}, mutate=crashed_void)))
+
+    def crashed_token(r):
+        rec_ = r["tasks"]["J-01"]["draws"]["6"]["hot"]["R3"]
+        rec_.update({"checker_state": "CRASHED", "checker_token": "J01A2-CRASH", "checker_exit": 1,
+                     "recorded_exit": 1, "replayed_exit": 1, "success": 0, "conversion": 0,
+                     "failure_mode": None})
+        rec_["recorded_vector"] = {p: False for p in PROPS}
+        rec_["replayed_vector"] = dict(rec_["recorded_vector"])
+    out.append(write("results_fixture_error_crashed_token_contradiction.json", build(
+        15, cold_fails, {"C1_field": arm(0), "R3": arm(0), "R4": arm(5)}, mutate=crashed_token)))
 
     print(f"wrote {len(out)} fixtures to {FIXTURES}")
     for name in out:

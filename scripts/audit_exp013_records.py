@@ -355,16 +355,20 @@ def audit(counters, trajs, ledger, verbose=True):
         # 2026-09-13; recorded/replayed exits agree, so H-4e does not fire and the void would
         # otherwise have been invisible in the one-line summary.)
         #
-        # CORRECTED 2026-09-13 16:2x EDT (this line used to say "the endpoint scores each as a
-        # non-satisfaction" — that is TRUE of the all-false void render and FALSE of the
-        # all-true one). `benchmark_gate_013.union_endpoint` reads `recorded_vector`
-        # unconditionally: it has no CRASHED guard, and none of the 29 gate fixtures contains a
-        # CRASHED record, so this branch is live, unpinned, and consequential. A void whose
-        # vector is ALL-FALSE can only contribute nothing (union-safe). A void whose vector is
-        # ALL-TRUE passes every member of its draw's union and regresses nothing, so it
-        # SATISFIES §5.1 clause 4 outright — an arm-favourable artefact, not a non-satisfaction.
-        # Live instance: R3 d6 is exactly that (see journal 2026-09-13 16:2x and
-        # experiments/EXP-013/amendment-003-void-derived-union-satisfaction.md).
+        # CORRECTED AGAIN 2026-09-13 18:3x EDT (amendment-004): everything in the block above is the
+        # UNION ARITHMETIC, and the arithmetic is UNREACHABLE in a verdict. `benchmark_gate_013.
+        # _check_record` requires every REC_FIELD to be non-null, `checker_token` is one of them, and
+        # the gate's own CRASHED clause requires that same token to be NULL — so a CRASHED record is
+        # a schema error whichever way the token is set (null -> "null/missing field(s)"; any token
+        # -> "CRASHED means no verdict token"). One such record anywhere in the scored corpus makes
+        # `evaluate` raise: exit 3, NO verdict, before `union_endpoint` is ever consulted (verified
+        # against the frozen gate, $0.00, 2026-09-13 18:2x EDT; cold arms and hot arms alike). So the
+        # all-true void WOULD satisfy the bar if it were legible, and it is not legible — which is
+        # protective (no free satisfaction is ever awarded) and which also means the scored corpus
+        # cannot be judged while it contains R3 d6. Pinned by two fixtures
+        # (results_fixture_error_crashed_void_control.json, ..._token_contradiction.json), whose
+        # arithmetic half is asserted in scripts/check_gate_013_fixtures.py. See
+        # experiments/EXP-013/amendment-004-*.md for the corpus consequence and the plan.
         void_census, ceiling_hits = [], []
         for arm, draw in done:
             r = (trajs.get((arm, draw), ({}, ""))[0].get("record_013") or {})
@@ -376,8 +380,9 @@ def audit(counters, trajs, ledger, verbose=True):
                 vec = r.get("recorded_vector") or {}
                 vals = list(vec.values())
                 if vals and all(v is True for v in vals):
-                    shape = ("vector=ALL-TRUE -> SATISFIES the §5.1 union bar on any evaluable "
-                             "draw whose union it covers (arm-favourable, NOT a non-satisfaction)")
+                    shape = ("vector=ALL-TRUE -> the arithmetic would give it the §5.1 union bar on any "
+                             "evaluable draw whose union it covers — UNREACHABLE: the record is a "
+                             "schema error, so the corpus exits 3 with no verdict (amendment-004)")
                 elif vals and not any(vals):
                     shape = "vector=all-FALSE -> contributes nothing (union-safe)"
                 else:
@@ -392,9 +397,11 @@ def audit(counters, trajs, ledger, verbose=True):
             if hits:
                 ceiling_hits.append((arm, draw, hits, len(ct)))
         print(f"  VOID CENSUS: {len(void_census)} record(s) carry no readable failure information "
-              f"(CRASHED, or FAIL with failure_mode null). Direction is per-record, not uniform: "
-              f"an all-FALSE void vector contributes nothing, an ALL-TRUE one satisfies the "
-              f"§5.1 union bar (the frozen gate has no CRASHED guard — see amendment-003)")
+              f"(CRASHED, or FAIL with failure_mode null). ARITHMETIC (per-record direction, "
+              f"UNREACHABLE in a verdict): an all-FALSE void vector contributes nothing, an ALL-TRUE "
+              f"one would satisfy the §5.1 union bar — but EVERY CRASHED record is a SCHEMA ERROR "
+              f"(checker_token is a required non-null field, and the CRASHED clause requires it null), "
+              f"so a scored corpus containing one exits 3 with NO verdict (amendment-004)")
         for v in void_census:
             print(f"    != {v}")
         if ceiling_hits:

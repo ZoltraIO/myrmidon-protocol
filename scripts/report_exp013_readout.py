@@ -224,6 +224,10 @@ def render_text(rep, source):
                  f"failure_mode={f['failure_mode']}, vector={f['vector_shape']}, "
                  f"cost=${f['cost_usd']:.6f}, union={f['union']}  "
                  f"(NOT a rendered reading: the §5.1 bar is met by the void render)")
+    L.append("  REACHABILITY (amendment-004, added 2026-09-13 18:3x EDT): not one of these is "
+             "reachable in a VERDICT. Every CRASHED record is a SCHEMA ERROR in the frozen gate "
+             "(REC_FIELDS demands a non-null checker_token; the CRASHED clause demands a null one), "
+             "so a corpus containing one exits 3 with no verdict — before union_endpoint is consulted.")
     L.append(f"  non-rendering records on the corpus (CRASHED, or FAIL with mode null): "
              f"{len(rep['non_rendering_records'])}")
     for r in rep["non_rendering_records"]:
@@ -261,6 +265,11 @@ def render_markdown(rep, source):
                      f"vector={f['vector_shape']}, cost=${f['cost_usd']:.6f}, union={f['union']}")
     else:
         L.append("**Void-derived satisfactions:** none.")
+    L.append("")
+    L.append("> **Reachability (amendment-004):** none of these is reachable in a *verdict*. Every "
+             "CRASHED record is a **schema error** in the frozen gate (`REC_FIELDS` demands a "
+             "non-null `checker_token`; the CRASHED clause demands a null one), so a corpus "
+             "containing one exits 3 with **no verdict**, before `union_endpoint` is consulted.")
     if rep["arms_absent"]:
         L.append("")
         L.append(f"> Upper bound only: {', '.join(rep['arms_absent'])} absent — the union can only "

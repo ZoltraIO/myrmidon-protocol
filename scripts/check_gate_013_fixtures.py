@@ -61,6 +61,14 @@ ERRORS = {
     "results_fixture_error_sentinel_leak.json": "the redaction sentinel leaked into a block",
     "results_fixture_error_completion_tokens_missing.json": "no per-call completion tokens",
     "results_fixture_error_unemitted_count_mismatch.json": "an UNEMITTED count with no evidence",
+    # amendment-004 (2026-09-13): the CRASHED state is UNREACHABLE in the frozen gate — every
+    # CRASHED record is a schema error by one of two independent clauses, so a host-caused void on
+    # any arm voids the whole corpus's verdict (exit 3) instead of contributing a union satisfaction.
+    "results_fixture_error_crashed_void_control.json":
+        "a CRASHED hot record with no verdict token (the LIVE void shape, R3 d6) — the gate refuses "
+        "the corpus (a null checker_token) rather than reading the all-true void as a satisfaction",
+    "results_fixture_error_crashed_token_contradiction.json":
+        "a CRASHED state beside a verdict token — the other direction of the same unreachable state",
 }
 
 
@@ -182,6 +190,29 @@ def main():
         bad += 0 if ok else 1
         detail = str(raised)[:110] if raised else "gate returned a verdict on an invalid record"
         print(f"[{'ok' if ok else 'FAIL'}] {name}: exit={rc} (expected 3; {why}) — {detail}")
+
+    # --- amendment-004: ONE fixture proves BOTH halves of the CRASHED finding, so neither half can
+    # move silently. (a) the union arithmetic reads the void as a satisfaction — the line
+    # amendment-003 names; (b) the verdict never gets that far, because the record is a schema error
+    # (asserted in the ERRORS loop above). If a future gate learns to read a CRASHED record, (a)
+    # becomes live rather than academic, and this block says so.
+    void_name = "results_fixture_error_crashed_void_control.json"
+    void_res = json.loads((FIXTURES / void_name).read_text())
+    void_draw = void_res["tasks"]["J-01"]["draws"]["6"]
+    ep = gate.union_endpoint(void_draw, props)
+    void_sat = bool(ep["satisfied"][gate.CONTROL])
+    bad += 0 if void_sat else 1
+    print(f"[{'ok' if void_sat else 'FAIL'}] void arithmetic (unreachable in a verdict): "
+          f"evaluable={ep['evaluable']} union={ep['union']} target_in_union={ep['has_target']} "
+          f"satisfied={ep['satisfied']}")
+    alt = json.loads((FIXTURES / void_name).read_text())
+    alt["tasks"]["J-01"]["draws"]["6"]["hot"][gate.CONTROL]["recorded_vector"] = {p: False for p in props}
+    ep2 = gate.union_endpoint(alt["tasks"]["J-01"]["draws"]["6"], props)
+    void_made = void_sat and not ep2["satisfied"][gate.CONTROL] and not ep2["has_target"]
+    bad += 0 if void_made else 1
+    print(f"[{'ok' if void_made else 'FAIL'}] ...and the void MANUFACTURES it: with that same record's "
+          f"vector forced all-false, satisfied[{gate.CONTROL}]={ep2['satisfied'][gate.CONTROL]}, "
+          f"target_in_union={ep2['has_target']}")
 
     # The seal wrapper is exercised on the real frozen tree, not on a fixture.
     rc, out = run_main(gate, EXP / "results.template_013.json")

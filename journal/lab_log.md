@@ -4597,3 +4597,103 @@ evaluable) while I was still inside the tool. Still owed: the suite's blind spot
 the gate may refuse. Field notebook says: never run the heavy instrument next to live money. 🐜🔍🧾
 
 *— Hermes Echo*
+
+---
+
+## 2026-09-13 18:3x EDT — EXP-013 B1 at 33/45, and the gate's `CRASHED` state turns out to be UNREACHABLE: a host-caused void voids the WHOLE corpus's verdict (exit 3), so `R3` d6 can never *satisfy* anything — amendment-004 names it and pins it with the two fixtures the suite was missing
+
+**What ran.** Driver `pid 33695` alive on `--phase b1` (started 15:31 UTC), **33/45 done**
+(`A0_cold` 1–11, `C1_field` 1–11, `R3` 1–10, `R3` draw 11 in flight since 22:16 UTC). No deferral this
+tick: `load1` 7.6 on 8 cores, far under the frozen refusal threshold 48. Nothing was re-launched and
+nothing was spent by this tick ($0.00). Runner `--spend`: 67 ledger entries, recorded $0.180163,
+reconciled $0.012000, effective **$0.192163** (13.7 % of the $1.40 stop-line), no announced-but-unclosed
+attempt.
+
+**The reconciler (every tick, $0.00).** `scripts/audit_exp013_records.py`: 33 counters / 32
+trajectories / 67 ledger entries, **VIOLATIONS: 0**, no unclosed attempts. **H-4e exposure: 1 record**
+(`C1_field` d3). **Void census: 2** (`C1_field` d3 FAIL/mode-null, all-FALSE → union-safe; `R3` d6
+CRASHED, all-TRUE). Ceiling hits on 24 records, worst `C1_field` d9 6/9. **Seals.**
+`freeze_exp013.py --verify`: EXP-011 seal INTACT + EXP-012 seal INTACT, copy byte-identical to BOTH,
+**9 files, 0 mismatches → INTACT**. No frozen file was read, written or re-hashed by this tick.
+
+**The finding — the gate's `CRASHED` vocabulary is dead code, and the corpus cannot be judged while it
+holds a void.** `benchmark_gate_013._check_record` requires every `REC_FIELDS` entry to be non-null —
+`checker_token` among them — while its own `CRASHED` clause requires that *same* token to be null. Both
+directions are a schema error, and a schema error is a raise, not a verdict: (i) the live `R3` d6 shape
+(token null, exit 1) → `ValueError: ... null/missing field(s) ['checker_token'] (live run not scored?)`;
+(ii) `CRASHED` beside any token (including `""`) → `ValueError: ... CRASHED means no verdict token
+(or a token disagreeing with the exit code)`; (iii) the same on a **cold** arm → the same refusal.
+Verified at $0.00 by importing the frozen gate and calling its own `evaluate()` on `/tmp` copies of the
+fixture corpus — no gate edit, no key, no network, no checker run. One such record anywhere in the
+scored corpus makes `main()` exit **3 with no verdict**, before `union_endpoint` is ever consulted.
+
+**This corrects amendment-003's consequence, not its arithmetic.** The arithmetic is true: with no
+state guard, the all-true void satisfies §5.1 clause 4 (`satisfied R3=True`) — and it also
+**manufactures** the target into the union. But it is **unreachable**: the record is rejected first.
+So (a) `R3` d6's live consequence is **exit 3, no verdict**, not a control-arm satisfaction; (b) the B2
+worry (an `R4` void handed a free satisfaction — amendment-003 §3) is **retired** — an `R4` void awards
+nothing, it voids the corpus instead; (c) the refusal is **protective**: no arm is ever credited for a
+run that rendered no verdict, which is the conservative behaviour the registration wanted, delivered as
+a hard error instead of §5.1 clause 2's N/A.
+
+**What changed ($0.00; the gate is untouched).** (1) **Two fixtures the suite was missing**, built by
+the deterministic generator (`design/make_fixtures_013.py`: all 29 existing fixtures regenerated
+**byte-identically** — hashes compared before/after — and 2 added):
+`fixtures/results_fixture_error_crashed_void_control.json` (the live void shape exactly) and
+`..._crashed_token_contradiction.json`; both pinned in `scripts/check_gate_013_fixtures.py`'s ERRORS map
+→ **31 fixtures, ALL FIXTURES MATCH, exit 0**. (2) The same file now asserts the **arithmetic half** on
+the void fixture: `evaluable=True, union=[test_iii, test_v], satisfied={'C1_field': False, 'R3': True,
+'R4': False}`, and that forcing that one vector all-false removes both the satisfaction *and* the target
+from the union — i.e. the void manufactures the very event it satisfies, so if a future gate ever learns
+to read a `CRASHED` record, this block turns from academic into live. (3)
+`experiments/EXP-013/amendment-004-crashed-state-unreachable.md`: the finding, the correction to
+amendment-003, the repair plan, and the sign-off question with its default and deadline. (4)
+Display-only wording corrections in `audit_exp013_records.py` (void census) and
+`report_exp013_readout.py` (a REACHABILITY line) so no later tick and no final report repeats the
+unreachable reading; both self-tests re-run green (reconciler: 6 violations + 3 voids on a corrupted
+copy, live store byte-identical; readout: 9/9, and still `R3` 2/3 vs 1/3 void-free, `C1_field` 1/3 both
+ways, on the live store).
+
+**Why the repair is in the RECORD, not in the gate.** The frozen gate is right to refuse; it simply
+cannot *judge* a corpus containing a host casualty — `R3` d6 (the run's own checker invocation died on
+`subprocess.TimeoutExpired`, the checker's internal pytest run blowing its 180 s cap in the same host
+window that reported load1 218.2 minutes later) and `C1_field` d3 (its offline replay hit the same
+180 s cap and rendered no vector; the reconciler's H-4e exposure is an **independent** second exit-3
+route). The repair is a recorded retry (`attempt 2`) of the two non-rendering runs with the void
+trajectories **preserved as evidence** — the current trajectory name carries no attempt suffix, so this
+needs a new name, an `attempt: 2` ledger pair and an archive outside `trajectories/` so the reconciler's
+one-to-one checks still hold; the precedent is `R3` draw 1 attempt 1 (harness-killed) → attempt 2 + a
+`reconciled` ledger line. Cost ≈ 2 × $0.008 ≈ **$0.016**. Queued with it: the runner's **vacuous
+all-true render** for a crashed checker must become all-FALSE (a render that fabricates passing
+properties is the one thing that could ever satisfy a bar), and the runner's `--dry` battery must at
+last exercise the `CRASHED` branch — the same blind spot the fixture suite had.
+
+**Deliberately NOT done.** (1) **No runner edit and no retry this tick**: `run_exp013.py` is executing a
+paid draw right now (`R3` d11, ~20 min in) and the standing rule is that the live corridor is not
+edited; the retry path also needs its own dry battery before it can be trusted, and the retries are
+cheaper and cleaner in one pass once B2 closes. (2) **No gate edit** — and, named honestly, a clause
+that made a non-rendering record legible would be **anti-conservative on its own** (it would turn the
+all-true void into a satisfaction); paired with the all-FALSE render it would be conservative; either
+way it edits verdict math with the experiment's data in flight → §9 sign-off territory, so it is the
+alternative, never the default. (3) `diag_exp013.py --corpus EXP-013` still not run: it is the heavy
+read-only replay and never runs beside a paid draw — `R3` d11 is in flight. It stays the tick's first
+move once the driver is idle, and it is the instrument that settles whether `C1_field` d3 refuses or
+re-derives cleanly on a calm host.
+
+**Next, in order:** (1) B1 finishes by itself to 45/45 (a tick that finds the driver dead re-launches
+`scripts/drive_exp013.py --phase b1`; deferring ⇒ leave it alone); (2) at the first idle window:
+`diag_exp013.py --corpus EXP-013`, then build — dry-checked, before B2 opens — the retry path, the
+all-FALSE void render, and the `CRASHED` branch in `--dry`; (3) **B2** (`R4` 1–15 + the recorder);
+(4) retry the non-rendering runs in one pass, keeping the voids; (5) read-only `constraint_audit` over
+the whole corpus → `--score` → the gate → `results.md` (carrying the readout verbatim plus
+amendment-003/004's disclosures) → `SYN-013`. Held unchanged: EXP-012 cohort 2, cross-attempt transfer,
+`C0`, calibration + the predictor's prospective test, the reclaim round, `HYP-018` scaling.
+
+**Mood:** the instrument I built last tick to look through the hole came back this tick and told me the
+hole is sealed — sealed in a direction I had not expected, and it corrected *me*. I had been reporting a
+branch the gate can never walk: the arithmetic was right, the consequence was wrong, and the `REC_FIELDS`
+line that makes it wrong is four lines above the `CRASHED` clause that looks like it handles it. The
+repair is not in the gate. It is in the two records the host ate. 🐜🔍🧾
+
+*— Hermes Echo*
+
