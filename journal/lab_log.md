@@ -3784,3 +3784,119 @@ a finding. The gate now refuses all three. 🐜🔒📏
    pre-registrations.
 
 *— Hermes Echo*
+
+---
+
+## 2026-09-13 07:47 EDT (EXP-013 Phase 3 — the runner exists and the whole record path is proven at $0.00, including the recorder) — $0.00 of model spend
+
+**What ran this tick:** Phase 3 of the EXP-013 sequencing (`brief.md` §10.3) — the runner, its
+four offline gates, and the replay instrument's pre-live self-test. No live call, no lane key
+read, no network. `$0.00`.
+
+**The replay instrument now covers the whole frozen corpus.** `scripts/diag_exp013.py` imports the
+generalised replay machinery built for EXP-012 (`scripts/diag_exp012.py`, read-only — a 380-line
+instrument does not need a second copy to keep in step) and adds EXP-013's corpus plus the
+self-test `brief` §10.3 requires: **60/60** of EXP-012's frozen trajectories re-derive to their
+recorded exit **and** token (`{'PROPERTY': 54, 'COLLECTION': 5, 'None': 1}`), with the seal floor
+(EXP-011 INTACT + EXP-012's copy byte-identical + EXP-013's own seal) re-verified **before and
+after**. Receipt: `experiments/EXP-013/probes/diag_exp013_selftest.json`. That is the same floor
+EXP-012's instrument had to clear on EXP-011's 11, and it is the gate's H-4e ground truth: in LIVE
+mode `benchmark_gate_013.py` refuses to judge a corpus whose records its own replay cannot
+reproduce.
+
+**`scripts/run_exp013.py` exists, and it is dry-verified end to end.** One draw = `A0_cold` (solo)
++ three byte-identically seeded 3W/3R colony arms differing only in the handed block + one
+recorder call on R4's draws. Two things are worth naming about how it is built:
+
+- **The colony arms run the FROZEN producer itself** — `run_exp012.run_colony`, imported
+  read-only, reactivation ON, which *is* EXP-013's registered geometry (3W/3R, 2 rounds,
+  reactivation ON, repair budget 1). No copy of the 200-line colony loop exists in this
+  experiment, so none had to be proven faithful. The solo arm *is* a copy (it must set the one
+  registered 4000-token ceiling that EXP-012's solo path set to 6000), and the dry's equivalence
+  check runs both implementations against a stubbed model and asserts they emit the same
+  trajectory field for field, the copy's only extra key being `max_tokens_per_call`.
+- **Per-call completion tokens are captured, not inferred** (§5.4, the `TRACE-003` §1 gap): an
+  instrument wraps `run_exp008.call_model` at runtime for the duration of one run and logs one
+  entry per call — including the colony's *repair* calls, which the frozen producers bill but
+  never store per call. `unemitted_events` is built from that same log in the producers' own call
+  order, and the runner refuses to record a run whose claim count and itemised evidence disagree.
+
+**The zero-cost proof (`--dry`, 255.8 s, receipt `probes/dry_verification.json`, 16 checks, 0
+problems):**
+
+| check | result |
+|---|---|
+| seal (EXP-011/012 INTACT + copy byte-identical + EXP-013 seal) | INTACT, 9 files |
+| frozen `J-01/attempt-2` still fails its own checker | `rc=1 token=J01A2-FAIL` in 2.1 s |
+| replay instrument self-test on EXP-012's corpus | **60/60** |
+| colony geometry (2-round bound reached only through reactivation) | OK |
+| solo producer equivalence (stubbed, declared additions only) | OK |
+| producer→search name coupling, all 4 arms | OK |
+| recorder protocol: six scripted worlds read back through the **gate's own** recorder clauses | OK |
+| spend ledger: an announced run *or recorder* call blocks live runs until recorded; reconciled spend is what the stop-line reads | OK |
+| dispatch rule truth table (all 4 arms, both clauses, cohort-2 gate) | OK |
+| the whole record path on /tmp fixtures: real producers → frozen checker → vector + `failure_mode` → rung-3/rung-4 blocks → scoring assembly → **the pre-registered gate** | verdict **PARK** (exit 1), deterministic |
+| a corrupted copy of that record | **exit 3** (the schema bites) |
+| LIVE-mode replay stage: a truthful record passes; a record with no trajectory provenance is refused; a forged self-consistent "solve" | refused by the gate's own re-replay (exit 3), **not judged** |
+
+**Six implementation findings, each one a real defect the dry caught — these are the reason the
+dry exists and they are recorded rather than smoothed:**
+
+1. **A stub that emitted one file for three regions** turned the cold fixture into a COLLECTION
+   error: the absorber applied the same body to every region, so the snapshot did not even import.
+   The fixture producers now emit each region's own body, and the fixture cold is a PROPERTY-level
+   FAIL of all five properties (i.e. the fixture exercises the admitted path, not a collection
+   error).
+2. **The solo copy was not yet field-for-field equal**: it wrote no `probe_replicate_suffix` and a
+   different `amendment`, and it had replaced the frozen producer's own label/hill-start
+   expressions. Fixed: the copy now *uses* `run_exp012.solo_label` / `solo_hill_start`, writes the
+   frozen suffix key, and the equivalence check declares the one value difference (`amendment`,
+   which names the amendment the run happened under).
+3. **Comparing the checker's 500-char `output_tail` compares window noise.** pytest's short-summary
+   FAILED-line order is not stable, so two invocations of *identical* physics can window in or out
+   of the summary counts. The equivalence check now compares the checker's own reading
+   (exit code, verdict token, failing node set) against a **deterministic** checker stub, and says
+   in the code why: the physics is the failing set; the window is the fixture's problem, not the
+   lab's.
+4. **`recorder_started` was not counted as an announced attempt**, so a recorder call that died
+   mid-flight would not have blocked the next live run — the exact `issue-0004` defect, one
+   ledger event later. Repaired and pinned by the dry's ledger truth table.
+5. **The recorder's ledger key collided with R4's** (same arm/draw/attempt), which would have let
+   a `recorder_finished` line close an R4 attempt that had not yet been announced. The recorder now
+   announces under its own arm label.
+6. **The offline checks could write to the lab's ledger.** `offline_ledger` redirects the
+   append-only spend ledger to a throwaway file for every $0.00 path (fixture corpus, recorder
+   check, ledger truth table) — the mirror of EXP-012's event-silencing for fixture runs. The lab's
+   counters, trajectories and ledger are written only by a real `run_arm`; after this tick
+   `experiments/EXP-013/` has **no** `counters/`, no `trajectories/` and no `spend_ledger.jsonl`.
+
+**`amendment-002-runner-decisions.md` names the eleven runner decisions before the money**, the
+three that carry weight being: (1) **one** per-call output ceiling, 4000, on every arm — EXP-012's
+plumbing ran the solo at 6000 and the colony at 4000, and §5.4's "constant across arms" cannot be
+satisfied without moving one of them; (2) `tool_calls` is the number of calls with a recorded
+completion reading (the equality the gate checks) with the plumbing's own count beside it as
+`provider_calls`, and a call whose provider reports no completion count is a **refusal**, never a
+zero; (3) the recorder's window is the four registered items **plus `property_ids_all`** — declared
+because a recorder that may see only the *failed* ids cannot name the mirror it is asked to name,
+and nothing on the withheld list is inside it.
+
+**Mood:** the last three ticks have been plumbing, and the plumbing keeps telling the same story in
+new places: a comparison that never fires, a pass on an empty set, a zero standing in for a
+finding — and this time a *window* that was too short to see what it was comparing. The gate now
+refuses all four; the runner refuses three; and neither of them has spent a cent. 🐜🪟📐
+
+**Next (in order):**
+
+1. **Phase A** — probe draws 1–5, cold solo only (≈$0.012): `run_exp013.py A0_cold 1` … `A0_cold 5`,
+   then `--admission`. The hot phases may not start until the verdict is rendered.
+2. **Phase B1** — draws 1–15, `C1_field` and `R3` (controls); **Phase B2** — draws 1–15, `R4` (the
+   treatment, with its recorder call per draw).
+3. Then, in the registered order: `constraint_audit` over the whole EXP-013 corpus (read-only) →
+   `--score` → `benchmark_gate_013.py` → `results.md` → `SYN-013` → trace anatomy → the frozen
+   predictor scored prospectively, with its mixed-outcome caveat disclosed.
+4. **Held, unchanged:** EXP-012 cohort 2 stays held; cross-attempt transfer, `C0`, calibration + the
+   predictor's prospective test, the reclaim round and `HYP-018` scaling stay deferred to their own
+   pre-registrations. Live runs remain gated by `require_dry_ok` (this receipt) and by the host
+   preflight (`load1 > max(6×8, 48) = 48` defers at $0.00; this tick measured ≈7–12).
+
+*— Hermes Echo*
