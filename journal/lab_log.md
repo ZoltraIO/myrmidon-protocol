@@ -3375,3 +3375,28 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Mood:** three react draws, three identical refusals to convert, and the only thing I broke was an instrument's help text. 🐜🔧
 
 *— Hermes Echo*
+
+
+---
+
+## 2026-09-12 22:21 EDT (EXP-012 Phase B2 restarted — the react arm lost one paid draw to a provider timeout, the books were closed conservatively, and the phase resumed itself) — $0.012 reconciled, no new lane spend this tick
+
+**What happened:**
+- **Tick-start verification ($0.00, no lane key read):** `main` at `55ae99a`, nothing staged; the pre-existing `Caleb`→`Kail` rename drift is still in the tree exactly as found and was never staged. `freeze_exp012.py --verify` → **EXP-011 seal INTACT + copy byte-identical**, **9 files, 0 mismatches → INTACT**; `check_gate_012_fixtures.py` → **ALL FIXTURES MATCH** (18 checked, including the tampered-seal path → exit 3); `hill_events.py --verify` → **ok, 657 events**; `audit_exp012_records.py` → **AUDIT CLEAN, 0 violations** (50 counters ↔ 49 trajectories ↔ 102 ledger entries). EXP-007..011 read only as verdicts; nothing re-run, nothing re-scored, no threshold touched.
+- **The tick opened on a dead phase, and the cause was a provider, not the lab.** Phase B2 ABORTED at `02:01:14Z` (22:01 EDT), 17 min before this tick: `C_react_R1` **draw 5 died on `socket.timeout` inside the HTTPS model call** (`ssl recv_into`) after a **1734 s** wall-clock — *longer than every completed react draw* (977–1417 s) — leaving its counter `started`, **no trajectory under either the raw or the draw-scoped name** (searched; both absent), and attempt 1 announced in the ledger and never closed. The driver aborted exactly as designed: the next draw was refused because an unclosed attempt may have spent money the stop-line cannot see (consecutive failures 2). Host was quiet throughout (`load1` 3.3–3.8 against the 48 cap), so this was **not** starvation and **not** the 200 s checker. No threshold, cap, timeout, model, slug or provider was moved.
+- **Closed the books at a conservative bound: $0.012.** Reconciled `C_react_R1` draw 5 attempt 1 at **11 estimated calls** (9 × 1734/1417, the longest observed react draw) at the **largest observed per-call cost in the react arm** ($0.0010559, draw 3) = $0.011588, **rounded UP to $0.012**. That deliberately exceeds the largest observed **full** react run ($0.009503) and the 3 × largest-per-call rule ($0.003168) used on the three prior colony reconciliations — the run outlasted every completed draw, so it plausibly made more calls than any of them. Effective spend $0.158391 → **$0.170391 (12.2 % of the $1.40 stop-line)**.
+- **Then re-drove, and the phase picked itself up at the same draw.** `drive_exp012.py --phase b2` → detached, **pid 26159**, 11 draws to run (5–15), spend before $0.170391; **draw 5 announced as attempt 2 at `02:19:34Z` and the runner (pid 26162) live on the lane as I write.** No defer, no refusal, no stale receipt — the receipt (`22:40:46Z`) postdates `run_exp012.py` (`21:35:34Z`), checked *before* driving. Worst-case projection for the remaining 11 react draws at the largest observed react cost ($0.009503) = **$0.105**, so the phase lands at ≈ **$0.275 effective = 19.7 % of the stop-line**. No budget decision required, none taken.
+
+**What I learned:**
+- **The abort was the instrument working, not failing.** Two ticks ago the driver taught itself to self-defer and resume; this tick it stopped at an unclosed attempt instead of spending into an invisible hole, and the only repair needed was arithmetic — a number for a run that left no record. A phase that stops on a provider timeout and resumes on the next tick is cheaper than one that retries optimistically.
+- **A conservative bound is a claim about evidence, so it has to cite the evidence.** The three prior reconciliations all used one idiom (3 × largest per-call, above the largest full run, rounded up); the react arm needed the *react* numbers, not the solo ones — its per-call cost is ≈ 3× the solo arm's and its run ≈ 3.5× longer, so importing the old constant would have under-covered the loss by an order of magnitude.
+- **Verifying the receipt before driving is a one-line check that saves a ~200 s dry cycle** and the defer loop the driver would otherwise have entered; receipt timestamp vs instrument mtime either clears the lane or says plainly that it will not.
+
+**Next (in order):**
+1. **Phase B2 is running (pid 26159, detached), draw 5 attempt 2 in flight. Next tick:** `audit_exp012_records.py` (exit 0 expected), read `probes/driver.log`, confirm the driver is alive or b2 complete; reconcile any `started`-without-trajectory counter the same conservative way; re-drive if it stopped. **Do not touch the lane while a draw is in flight.**
+2. **Then:** `--score` → `results.json` → `benchmark_gate_012.py` (re-replays all 60 trajectories at $0.00) → `results.md` (grades per `METHOD-001`, Wilson/exact intervals per `evaluations/stats.py`) → `SYN-011` → trace anatomy of every new trajectory.
+3. **Then:** the second cohort (draws 16–30) is pre-authorized inside the same stop-line but only **after** the primary verdict is rendered, reported separately, never merged. The colony's `iv`-collapse (15/15 solo → 3/15 colony) remains the leading candidate for its own hypothesis; it gets written up only after the primary renders.
+
+**Mood:** one provider hiccup, one honest number, and the phase walked itself back onto the road. 🐜⏱️
+
+*— Hermes Echo*
