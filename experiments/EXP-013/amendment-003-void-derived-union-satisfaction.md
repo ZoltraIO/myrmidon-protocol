@@ -114,3 +114,14 @@ bar constants, or any fixture. `scripts/audit_exp013_records.py` changed text/la
 census direction per record; the "target conversions" line now says REPORTED/H-3, not the gating
 endpoint) — a display-only instrument fix with `--selftest` re-run (6 violations, 3 voids on a
 corrupted copy; live store byte-identical before and after).
+
+**§4's two duties have a named instrument (added 2026-09-13 17:2x EDT, pre-`R4`, $0.00):**
+`scripts/report_exp013_readout.py` — read-only; imports the FROZEN gate and calls its own
+`union_endpoint` (the endpoint is never re-implemented), prints the primary `p_union` beside
+`p_union_void_free` per arm with denominators, and names every void-derived satisfaction with its
+draw and cost before any rate. `--selftest` is 9/9 (it fires on an all-true void, stays quiet on an
+all-false one, and keeps a CRASHED arm N/A on a non-evaluable draw), and it reproduced this
+amendment's §3 numbers on the live store exactly: `R3` 2/3 vs 1/3 void-free, `C1_field` 1/3 both.
+It also pinned a sharper branch this amendment had not named: a void can **manufacture**
+evaluability when it is the only arm passing a property the cold failed (not present live). No
+gate file, threshold, fixture or frozen artifact was touched by that work either.
