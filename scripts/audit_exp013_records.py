@@ -338,6 +338,40 @@ def audit(counters, trajs, ledger, verbose=True):
               f"(-> benchmark_gate_013 evaluate -> exit 3, no verdict)")
         for v in VOIDS:
             print(f"    ~ {v}")
+
+        # --- void census (additive, read-only, instrument-only) ---
+        # Every record that carries no readable failure information, whether or not it trips
+        # H-4e: a CRASHED (checker-level timeout / harness abort) is void evidence, never a
+        # FAIL, and section 5.1 scores it as a non-satisfaction. It must therefore be visible
+        # on every tick, not only when the H-4e signature happens to fire. Additive only: the
+        # H-4e block above keeps its exact semantics.
+        # (First found live: R3 draw 6 — host-starved checker TimeoutExpired at load1 218,
+        # 2026-09-13; recorded/replayed exits agree, so H-4e does not fire and the void would
+        # otherwise have been invisible in the one-line summary.)
+        void_census, ceiling_hits = [], []
+        for arm, draw in done:
+            r = (trajs.get((arm, draw), ({}, ""))[0].get("record_013") or {})
+            state, mode = r.get("checker_state"), r.get("failure_mode")
+            if state == "CRASHED" or (state == "FAIL" and mode is None):
+                kind = "cold" if str(arm).startswith("A0") else "arm"
+                consistent = (r.get("replayed_exit") == r.get("recorded_exit")
+                              and r.get("replayed_vector") == r.get("recorded_vector"))
+                void_census.append(
+                    f"{arm} d{draw} [{kind}] state={state} failure_mode={mode} "
+                    f"replay_consistent={bool(consistent)} cost=${r.get('cost_usd') or 0:.6f}")
+            ct = r.get("completion_tokens") or []
+            ceil_ = r.get("output_ceiling_tokens")
+            hits = sum(1 for x in ct if isinstance(x, int) and ceil_ and x >= ceil_)
+            if hits:
+                ceiling_hits.append((arm, draw, hits, len(ct)))
+        print(f"  VOID CENSUS: {len(void_census)} record(s) carry no readable failure information "
+              f"(CRASHED, or FAIL with failure_mode null) — the endpoint scores each as a "
+              f"non-satisfaction")
+        for v in void_census:
+            print(f"    != {v}")
+        if ceiling_hits:
+            print("  calls at the recorded per-call ceiling: "
+                  + ", ".join(f"{a} d{d} {h}/{n}" for a, d, h, n in ceiling_hits))
     return done
 
 

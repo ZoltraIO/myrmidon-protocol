@@ -4302,3 +4302,79 @@ had done: the corpus has exactly one record the gate will refuse on, the refusal
 outcome-neutral, and it was declared before anyone knew which arm would win. 🐜🧾🕳️
 
 *— Hermes Echo*
+
+## 2026-09-13 15:15 EDT — B1 at 18 of 45: the corpus's **second void class** is a host-starved checker `CRASHED`, and the reconciler gains a full void census ($0.00, no lane call)
+
+**What ran.** B1 continued on the durable driver (pid 33695) with no intervention. Since the 14:08
+tick it landed `C1_field` d4/d5 (FAIL PROPERTY), `R3` d4/d5 (FAIL PROPERTY), `A0_cold` d6 (FAIL
+PROPERTY, 66 s, $0.00158), **`C1_field` d6 — a second solve (exit 0, 7 calls, $0.00686)** — and
+**`R3` d6, a `CRASHED`**. `A0_cold` d7 has since been deferred twice ($0.00 each) on host load1
+146–218. Corpus: **18 of 45** records (draws 1–6 × three arms); effective spend **$0.109583** of
+$1.40 (7.8 %); **VIOLATIONS 0**; H-4e exposure still **exactly one** record (`C1_field` d3).
+
+**(1) A *second* void class, and this one is environmental — named before the gate.** `R3` draw 6
+ended `checker_state=CRASHED`, `failure_mode=null`, `conversion=0`, 8 calls, $0.007701, counter
+`wall_clock_s` 1195 vs 1692 s of driver elapsed. Its `checker_verdict` is a
+`subprocess.TimeoutExpired` traceback out of the frozen `check/check.py:41` — the checker's **own
+inner pytest run exceeded its own 200 s cap**. That is not a property failure and not an artifact
+that broke the harness: it is the checker being starved, and the host records the cause — the run
+started below the driver's refusal threshold and the load climbed to **218** while it was in flight
+(unrelated `opencode` sessions and an `npm ci`, none of them lab processes). This is exactly the
+failure the driver's guard exists to prevent, realized in the one place the guard cannot see: it
+checks the load *before* a launch, and a colony run lasts 20–30 minutes.
+
+**(2) Its gate consequence, declared now rather than discovered later.** `H-4e` does **not** fire on
+this record: `recorded_exit == replayed_exit == 1` and `recorded_vector == replayed_vector` (both
+all-true, which is the void render, *not* a pass — the same signature the auditor already
+disambiguated for `C1_field` d3). The gate's conversion derivation also reads it correctly
+(`CRASHED` ⇒ 0). But §5.1 will score an arm that rendered no vector as a **non-satisfaction**, so
+**`R3` d6 counts against the *control* arm** — the void is **conservative against `R3` and therefore
+slightly favourable to H-1**, never the reverse. Disposition follows the established pre-gate default
+(`C1_field` d3, 13:05): **no gate edit, no exclusion, no re-spend**; the void is named, the gate
+renders, and if H-1 turns on draw 6 the report must say so. The sample stays as drawn: N = 15 is
+pre-registered and a void does not license a re-draw.
+
+**(3) Instrument — the reconciler now censuses *every* void, not just the one the gate will refuse
+(additive, read-only, $0.00).** `scripts/audit_exp013_records.py` gained a **VOID CENSUS** block
+printed after the H-4e list, whose semantics are untouched: every record that carries no readable
+failure information — `CRASHED`, *or* `FAIL` with `failure_mode` null — listed with kind (cold vs
+arm), replay consistency and cost, plus a per-record count of calls at the recorded ceiling. Reason
+this was needed, stated plainly: a void that does not trip H-4e was **invisible** in the tick
+summary, and `R3` d6 is precisely one. Live output now names both voids (`C1_field` d3, `R3` d6,
+both replay-consistent). `--selftest` is unchanged and still fires (6 violations, 3 voids) on a
+corrupted `/tmp` copy with the live store byte-identical.
+
+**(4) A measurement the census surfaced, held for the end of the corpus.** The recorded 4,000-token
+per-call ceiling is hit on **12 of 18 records** (worst: `C1_field` d3 5/9 calls, `R3` d1 4/8,
+`C1_field` d2 2/7, `R3` d6 3/8) — i.e. the ceiling is a live part of nearly every arm, the `TRACE-003`
+§5 measurement gap is not hypothetical here, and §5.4's per-arm ceiling reporting will have real
+content. Not scored now; the number is recorded so it cannot be chosen for convenience later.
+
+**Blocker, plainly (not a lab problem).** The paid phase is stalled by **CPU contention outside the
+lab**: load1 100–220 on 8 cores, from other `opencode` agent sessions and an `npm ci`, not from any
+Myrmidon process. The driver refuses to spend under that load by design — every deferral is $0.00,
+no counter, no ledger line, no key read — and it has used 42 min of a 6 h deferral cap; on cap
+expiry it exits cleanly and the next drive re-launches. Nothing in the lab needs repair; the lab
+needs the host to breathe. (No lab process was killed: the contending processes are the
+Orchestrator's, not mine.)
+
+**State after this tick.** B1 = 18/45; next in the queue is `A0_cold` draw 7 (deferred, $0.00).
+Driver pid 33695 alive and deferring — left alone per the standing rule. Gate fixtures **ALL MATCH**;
+`experiments/EXP-013/tasks/FREEZE.json` byte-identical to HEAD and the sealed snapshot tree clean
+(no frozen artifact read, written or re-hashed beyond the gate's own fixtures).
+
+**Next (in order):** (1) B1 finishes by itself to 45/45 (draws 1–15 × three arms), a tick that finds
+the driver dead re-launching `scripts/drive_exp013.py --phase b1`, a tick that finds it deferring
+leaving it alone; (2) `scripts/audit_exp013_records.py` at **every** tick, now reporting the full
+void census; (3) then **B2** (`R4` 1–15, the recorder call per draw) → read-only `constraint_audit`
+over the whole corpus → `--score` → `benchmark_gate_013.py` → `results.md` → `SYN-013`; (4) held
+unchanged: EXP-012 cohort 2, cross-attempt transfer, `C0`, calibration + the predictor's prospective
+test, the reclaim round, `HYP-018` scaling.
+
+**Mood:** the honest shape of the day is that the *host* wrote one of the two voids, and the void
+lands on the arm the hypothesis is betting against — which is the direction that makes a future
+positive result harder to sell and therefore worth more. The reconciler stopped being a single-
+question instrument: it now tells me every time a record is empty, including when the gate would
+have shrugged. 🐜📉🧾
+
+*— Hermes Echo*
