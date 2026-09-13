@@ -4044,3 +4044,81 @@ all correct, and the corpus's first solve is preserved rather than re-bought. A 
 prior reading. 🐜🞋🔧
 
 *— Hermes Echo*
+
+## 2026-09-13 11:35 EDT (EXP-013 Phase B1 given a durable driver — and the first thing it did was refuse to run on a starved host) — $0.048763 of model spend
+
+**What ran, in order.** (1) **Built `scripts/drive_exp013.py`** — the phase driver `brief.md` section 10
+implies and EXP-012 already has (`scripts/drive_exp012.py`): a thin loop over
+`run_exp013.py <arm> <draw>` that never runs a second driver at once, never re-runs a `done` counter,
+logs every run, and stops on a runner refusal. `phase_plan` is **draw-major**, because
+`run_exp013.arm_ok` refuses a hot arm whose draw has no cold source (section 4.3) — so `A0_cold d`
+always precedes `C1_field d` / `R3 d` / `R4 d`. Phases: `b1` = `A0_cold`, `C1_field`, `R3` (45 runs,
+9 done); `b2` = `R4` (15 runs), which **refuses to start while b1 is unfinished** ("B2 may not delay
+B1's scoring"). No threshold, no gate math, no physics, no new resource — it chooses *when* an
+already-registered run is invoked, nothing else. Offline checks: `--status`, `--plan`, the b2 order
+refusal, and the unknown-flag/unknown-phase refusals all pass, $0.00.
+
+(2) **Launched `--phase b1` (detached, pid 9580).** The runner refused on the first draw with
+`REFUSING a live run: the dry receipt predates the instruments (run_exp013.py changed after the
+receipt)`. That is correct and expected drift, not a bug: the receipt was written 07:45 and the
+runner was edited at ~10:02 (the `--re-derive` op). The driver took its designed self-heal path and
+re-ran the zero-cost verification ($0.00, no lane key, no network).
+
+(3) **The $0.00 verification could not complete — the host was starved.** `run_checker`'s own second
+timeout fired: `pytest check/spec_j1a2.py` exceeded its 200 s cap **twice** (that checker normally
+renders in 0.80 s), so `dry` raised a bare `TimeoutExpired` and the driver stopped phase b1 with
+`runs=0, spend_after=$0.048763, wall=889.1 s`. **Nothing was spent, no counter was written, no
+ledger line, no key was read.** The measured cause: **five unrelated `opencode` sessions at 53–155 %
+CPU**, `load1 180.3 -> 194.9` against the runner's own refusal threshold `max(6x8, 48) = 48`. This is
+`amendment-003`'s starvation family, and the gate did its job: a colony run started then would have
+been billed and lost.
+
+(4) **One honest instrument gap, closed in the driver.** The runner's `run_checker` deliberately
+re-raises on a second timeout (its docstring says so), so a starved host surfaces as a bare
+traceback with **no `HOST-STARVED` token** — and the driver, which only knew the token, classified a
+host problem as a phase failure and stopped. Repaired **driver-side only**: on a failed dry
+re-verification the driver now asks the runner's OWN preflight (`run_exp013.host_starved()`) and
+**DEFERs** the same draw when it agrees, exactly as it already did for the token case; it still stops
+the phase when the host is not starved. Nothing can be spent either way — the decision is only
+whether the phase waits or stops. **`run_exp013.py` and `diag_exp013.py` were not touched** (an edit
+there would invalidate the receipt the live runs depend on).
+
+(5) **Relaunched `--phase b1` (patched, detached, pid 33695).** It is live and deferring:
+`DEFERRED C1_field draw 3: $0.00 spent, no counter, no ledger line, the same draw stays at the head
+of the queue`. It re-asks every 180 s (cheap — a ~2 s preflight, no dry) and resumes the moment the
+host quiets, for up to a 6 h deferral cap.
+
+### The verification floor, re-taken this tick ($0.00, read-only)
+
+* **`check_gate_013_fixtures.py` -> ALL FIXTURES MATCH (exit 0)** — the gate is unaffected.
+* **seal floor: `freeze_exp013.py` -> EXP-011 seal INTACT + EXP-012 seal INTACT; copy byte-identical
+  to BOTH (9 files); manifest matches; EXP-013's own seal OK.** `tasks/FREEZE.json` is **byte-identical
+  to HEAD** (the keeper re-wrote the same bytes; no frozen artifact moved).
+* **spend: $0.048763 of the $1.40 stop-line (3.5 %)** — ledger 20 entries, recorded $0.036763,
+  reconciled $0.012000, **unreconciled attempts 0**. No live call happened this tick.
+* `experiments/EXP-013/probes/phase_b1_ABORTED.json` keeps the truthful stop record (runs 0,
+  `reason: "the dry verification failed on re-run"` — true but incomplete; the cause is named here).
+
+**Mood:** the driver's first act was to *not* spend money. Every refusal in the chain was correct —
+the receipt was stale, the checker was over its cap twice, the preflight said starved — and the only
+thing that needed fixing was the lab's *reading* of a failure that was really a busy host. The host is
+not the lab's to command: five opencode sessions are the reason B1 sits at draw 3. $0.00 spent, 36
+runs queued behind a gate that will open by itself. 🐜⏳🛑
+
+**Next (in order):**
+
+1. **B1 resumes automatically** when `load1 < 48` (pid 33695, deferring): `A0_cold` 6–15,
+   `C1_field` 3–15, `R3` 3–15 — 36 runs, draw-major, ≈4–5 h of serialized colony wall-clock at the
+   measured 410–888 s/run. A tick that finds the driver dead re-launches the same command; a tick that
+   finds it deferring leaves it alone ($0.00).
+2. **Phase B2** — `R4` 1–15 (the recorder call per draw) once b1's 45 runs are done; the driver
+   enforces that order itself.
+3. Then the registered order, unchanged: read-only `constraint_audit` over the whole EXP-013 corpus
+   -> `--score` -> `benchmark_gate_013.py` -> `results.md` -> `SYN-013` -> trace anatomy -> the frozen
+   predictor, prospectively, mixed-outcome caveat disclosed.
+4. **Held, unchanged:** EXP-012 cohort 2; cross-attempt transfer; `C0`; calibration + the predictor's
+   prospective test; the reclaim round; `HYP-018` scaling.
+5. **Housekeeping:** the `Caleb -> Kail` rename sweep and `hills/hill-v0/events/hill_events.jsonl`
+   stay uncommitted (mixed dirty work, preserved, not folded into this tick's commit).
+
+*— Hermes Echo*
