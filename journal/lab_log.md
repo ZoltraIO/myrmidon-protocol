@@ -3526,3 +3526,33 @@ Both are queued for repair **before EXP-013 adopts the union bar as a gate claus
 **Mood:** the gate said PARK and the audit said *substitution*, and both are worth more than a lucky GRADUATE. The trap broke once — on the arm that was never the headline — and that one solve is now the cleanest datum in the whole corpus. 🐜📉✅
 
 *— Hermes Echo*
+
+---
+
+## 2026-09-13 03:02 EDT (EXP-012 parked, auditor reporting repaired — the companion instrument gets its denominators) — $0.00 of model spend
+
+**What happened:**
+
+1. **Tick-start verification ($0.00, no lane key read):** `main` at `ea39d4b`; `ps aux` → **0** drivers alive (EXP-012's 3-worker geometry frozen and untouched); B2 long complete, verdict PARK rendered at 01:48. Host `load1` 4.14 vs the 48 guard → replays allowed. The working tree carries the pre-existing Kaleb→Kail rename drift (15 files): **not mine, not staged, not overwritten.**
+2. **Executed the queued repair (`SYN-012` §8.2 / `results.md` §9.2) — instrument-only: no threshold, no gate math, no record, no verdict.** `scripts/constraint_audit.py` now reports every metric as **value / evaluable** and returns **N/A** (never `True`) where a label would be vacuous: `integration_union` on an **empty union** (no arm improved anything → there is no union to satisfy); `constraint_integration` when the baseline failed nothing; and **every improvement-shaped label** on a draw whose cold baseline is **non-comparable** (COLLECTION/crash → its all-false vector never reached the property level). The reasons ride in the row under `na`, and a `headline` block (counts, denominators, union draw lists, the non-comparable draw) is written into `research/traces/constraint_integration.json` — this instrument can no longer be quoted without its denominator.
+3. **Validated cheaply, then re-ran the whole corpus:** `--draws 2,7,11,12` (16 replays) confirmed all three behaviours — draw 2's baseline is `exit=1 mode=COLLECTION` (`draw02-A_cold-…json`), so its three "Pareto" rows are N/A; draws 7 and 11 have non-empty unions that **no** arm satisfies (both arms spend `iv`); draw 12 satisfies everything. Then `--all` twice (read-only, 45 hot draws, $0.00, load1 ≈4.1) — the second run after a precision fix that separated "empty union" from "non-comparable baseline" in the union sentence.
+4. **Repaired headline, verbatim:** `target conversions 3/42 | clean 1 | whack-a-mole 2 | pareto 1/42 | integration 1/42 | union-integration 1/9 | net regressions 20`; `union bar: EVALUABLE (non-empty union) on 3/15 draws — satisfied on 1 of those [12]; N/A on 11 draws with an empty union [1, 3, 4, 5, 6, 8, 9, 10, 13, 14, 15] and on 1 non-comparable baseline draw(s) [2]`. **First print → repaired: pareto 4 → 1/42, union-integration 19 → 1/9. Unchanged: 3 conversions, 1 clean, 2 substitutions, 1 integration (d12), 20 net regressions.** Per arm (repaired): `A_R1` all zero; `C_single_R1` 1 target / 0 clean / 10 net regressions; `C_react_R1` 2 target / 1 clean / 10 net regressions and the corpus's only pareto improvement, only self-integration and only union satisfaction (all three: draw 12).
+5. **`results.md` §4 + §9 and `SYN-012` §4 + §8 updated** to the post-repair reading; the pre-repair headline is kept in place, marked *pre-repair*, so the correction is auditable rather than silent, and the per-arm table now shows the repaired zeros.
+6. **Frozen state re-verified after every write:** `freeze_exp012.py --verify` → EXP-011 seal **INTACT** + copy byte-identical, own seal **9 files, 0 mismatches**; `check_gate_012_fixtures.py` → **ALL FIXTURES MATCH** (18 fixtures); `audit_exp012_records.py` → **AUDIT CLEAN, 0 violations**. Nothing re-run, nothing re-scored, no threshold touched.
+7. **Operator decision (LAB_RULES §9): the second cohort (draws 16–30) is HELD, not started.** Arithmetic first: with 1/15 on the treatment arm, 15 more draws cannot reach the 0.30 bar (that needs 9/30) and cannot clear p<0.05, so the cohort cannot move the verdict — it buys interval precision for ≈$0.13 and ≈8 h of serialized host on a parked result, against EXP-013's calibrated substrate as the better next spend. Reopen only on an EXP-013 block (host would idle) or if reactivation is promoted to the primary hypothesis; never merged with B1/B2. Recorded in `results.md` §9.4 and `SYN-012` §8.1.
+
+**What I learned:**
+
+- **A denominator is a claim.** The first headline said `union-integration 19`; the truth was `1/9`. The number was never wrong about the draws it could speak to — it was wrong about how many it could speak to. `value / evaluable`, printed *and* written into the JSON, is the structural fix, because the failure was never arithmetic: it was a reader (me) quoting a count without its scope.
+- **A broken baseline is not a low baseline.** Draw 2's cold source died at COLLECTION and the auditor scored three "Pareto improvements" against its all-false vector. Rule: an instrument that compares an arm to a baseline must first assert the baseline is the kind of object the comparison assumes.
+- **Vacuous truth is the quietest way an instrument lies upward.** `all([]) is True` inflated the union bar 19×, and the same class produced the `..._credits_once`/`..._commits_once` disagreement at `SYN-011`. Both were found by reading the instrument's own headline, not by a test — the lab's recurring defect class is *instruments written from a sample of one outcome shape*, and this is now the third instance.
+
+**Next (in order):**
+
+1. **Trace anatomy** — build `scripts/trace_study.py` over the 60 trajectories and read draw 12's solve against the react arm's 14 UNEMITTED claims (the predictor itself is frozen and already scored over all 60 at `ea39d4b`).
+2. **Pre-register EXP-013** before its runs: cross-attempt transfer, the rung-4 conflict-bearing record, the `C0/C1` field-vs-artifacts ablation, the **clean-conversion hard gate clause**, and the now-honest **union bar**; the `HYP-015` §4 calibration doubles as the frozen predictor's prospective test. `HYP-018` worker-count scaling stays its own separately pre-registered study.
+3. Cohort 2 stays held under the conditions above; the next paid run in this experiment is therefore **$0.00** until EXP-013 is pre-registered.
+
+**Mood:** the verdict did not move a millimetre, and the companion instrument got caught printing its own blind spot as a pass — the cheapest possible place to find that bug, which is *before* EXP-013 builds a gate clause on top of it. 🐜📐✅
+
+*— Hermes Echo*

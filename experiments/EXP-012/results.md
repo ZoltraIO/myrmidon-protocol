@@ -109,42 +109,66 @@ coupled property the `test_iv` diagnostic called its mirror (brief §1.3, §3.3)
 ## 4. The required companion — whole-corpus constraint audit (`--all`, read-only, $0.00)
 
 `python3 scripts/constraint_audit.py --all` re-derived all 45 hot draws vs their own cold baseline with
-the gate's own replay instrument. Headline, verbatim:
+the gate's own replay instrument. Headline **as first printed** (pre-repair; its two reporting defects are
+fixed and re-run below), verbatim:
 
 > `target conversions 3/45 | clean 1 | whack-a-mole 2 | pareto 4 | integration 1 | union-integration 19 | net regressions 20`
 >
 > `READING: 2 of 3 conversions moved the solution across a constraint boundary instead of repairing the constraint. By this metric Myrmidon has demonstrated constraint SUBSTITUTION, not integration.`
 
-By arm (METHOD-003 labels):
+By arm (METHOD-003 labels, **repaired** run — draw 2's rows are N/A against a non-comparable baseline):
 
 | arm | target | clean | whack-a-mole | net_regression | pareto | integration (self) |
 |---|---|---|---|---|---|---|
-| `A_R1` | 0 | 0 | 0 | 0 | 1 | 0 |
-| `C_single_R1` | 1 (d11) | 0 | 1 (d11) | **10** | 1 | 0 |
-| `C_react_R1` | 2 (d7, d12) | **1** (d12) | 1 (d7) | **10** | 2 | 1 (d12) |
+| `A_R1` | 0 | 0 | 0 | 0 | 0 | 0 |
+| `C_single_R1` | 1 (d11) | 0 | 1 (d11) | **10** | 0 | 0 |
+| `C_react_R1` | 2 (d7, d12) | **1** (d12) | 1 (d7) | **10** | 1 (d12) | 1 (d12) |
 
 **The headline sentence for this verdict: of 45 hot draws, exactly one was a clean win, and it was an
 outright solve (draw 12, `C_react_R1`), not a constraint integration on the treatment arm.** The other two
 conversions are substitutions — `test_iii` gained, `test_iv` lost. Under `METHOD-003` a GRADUATE may not be
 described as a win without clean conversion; there is no GRADUATE here, and no conversion is a win.
 
-### Two honest limitations of the auditor's own numbers (found this tick)
+### Two reporting defects found by reading the auditor's own headline — **repaired and re-run**
 
-1. **`union-integration 19` is inflated by vacuous truth.** `integration_union` is `all(...)` over the
+Both were caught before this verdict quoted them onward, and both are **instrument-only**: no threshold,
+no gate math, no record, no verdict was touched, and no lane dollar was spent.
+
+1. **`union-integration 19` was inflated by vacuous truth.** `integration_union` was `all(...)` over the
    draw's union of arm-improved properties; on a draw where no arm improved anything vs its baseline the
-   union is **empty** and `all()` is vacuously true. **11 of 15 draws have an empty union.** The
-   non-vacuous count is **2 of 4** draws with a non-empty union. The bar (SYN-011: "the union of
-   constraints that different arms each solved must be satisfied by one final artifact") is only
-   *measurable* on a non-empty union; the empty-union case is *N/A*, not a pass.
-2. **Draw 2's Pareto rows are not attributable improvement.** Draw 2's cold source was a **COLLECTION**
-   failure — its baseline vector is all-false `00000` — so the three draw-2 "Pareto" rows (all arms) are
-   measured against a broken baseline, not against a working artifact. Excluding draw 2, non-vacuous
-   Pareto improvements are **draw 12 only** (the clean solve).
+   union is **empty** and `all()` returned vacuously true. **11 of 15 draws have an empty union.** The bar
+   (SYN-011: "the union of constraints that different arms each solved must be satisfied by one final
+   artifact") is only *measurable* on a non-empty union; the empty-union case is *N/A*, not a pass.
+2. **Draw 2's Pareto rows were not attributable improvement.** Draw 2's cold source was a **COLLECTION**
+   failure — its baseline vector is all-false `00000` — so the three draw-2 "Pareto" rows (all arms) were
+   measured against a broken artifact, not against a working baseline.
 
-Both are instrument-reporting issues (the frozen gate is untouched); the auditor's headline should be
-read as *"3 target conversions, 1 clean, 2 substitutions, 20 net regressions, and at most 1 non-vacuous
-Pareto improvement"* until the auditor distinguishes N/A from pass. Recorded for repair before EXP-013
-uses the union bar as a gate clause.
+**Repaired headline, verbatim (`scripts/constraint_audit.py --all`, read-only, replays re-derived from the
+frozen checker, $0.00):**
+
+> `target conversions 3/42 | clean 1 | whack-a-mole 2 | pareto 1/42 | integration 1/42 | union-integration 1/9 | net regressions 20`
+>
+> `union bar: EVALUABLE (non-empty union) on 3/15 draws — satisfied on 1 of those [12]; N/A on 11 draws with an empty union [1, 3, 4, 5, 6, 8, 9, 10, 13, 14, 15] and on 1 non-comparable baseline draw(s) [2]`
+>
+> `non-comparable cold baselines (all derived labels N/A, raw sets kept): draw2 (exit=1 mode=COLLECTION)`
+>
+> `READING: 2 of 3 conversions moved the solution across a constraint boundary instead of repairing the constraint. By this metric Myrmidon has demonstrated constraint SUBSTITUTION, not integration.`
+
+Every metric is now printed as **value / evaluable**, with the N/A rows counted and named (and written into
+`research/traces/constraint_integration.json` under `headline`), so no number from this instrument can be
+quoted without its denominator. What changed and why:
+
+- The **denominator of the conversion family is 42, not 45**: the three draw-2 rows are N/A because a
+  baseline that died at COLLECTION never reached the property level, so nothing on it is attributable.
+- **`pareto 4 → 1/42`** (the four were three broken-baseline rows plus draw 12) and **`union-integration
+  19 → 1/9`** (19 was vacuous truth on an empty union; 9 = the 3 non-empty-union draws × 3 arms, and only
+  draw 12 satisfies the union).
+- **Unchanged: 3 target conversions, 1 clean, 2 substitutions, 1 self-integration (d12), 20 net
+  regressions.** The verdict's two headline numbers were never affected by either defect — which is exactly
+  why both had to be fixed before EXP-013 adopts the union bar as a gate clause.
+
+*Recorded: `SYN-012` §4/§8 carried these as queued repairs; this tick executed them and this section is the
+post-repair reading.*
 
 ---
 
@@ -230,14 +254,25 @@ clean win was an outright solve on the reactivating arm.*
 
 1. **Synthesis `SYN-012`** — carries the verdict, the auditor companion and its two limitations, and the
    binding interpretation (no GRADUATE without clean conversion; the union bar is N/A on an empty union).
-2. **Auditor repair (instrument only, no threshold/gate change):** make `integration_union` report **N/A**
-   (not `True`) on an empty union, and flag draws whose cold baseline is COLLECTION/CRASHED as
-   non-comparable for Pareto/improvement labels. Before EXP-013's gate adopts the union bar.
-3. **Trace anatomy** of the exp-012 trajectories (`scripts/trace_study.py`), including draw 12's solve.
-4. **Second cohort (draws 16–30)** is pre-authorized within the same stop-line and scored separately —
-   **not started**: the primary verdict is PARK and the cohort's job is to narrow intervals, not move a
-   bar. Decision on whether to spend it (≈$0.13, ≈8 h wall-clock) belongs to the next tick once the
-   synthesis is committed.
+2. **Auditor repair — DONE this tick (instrument only, no threshold/gate change).** `integration_union`
+   reports **N/A** (not `True`) on an empty union; `constraint_integration` reports N/A when the baseline
+   failed nothing; and a draw whose cold baseline is COLLECTION/CRASHED is flagged **non-comparable** so no
+   improvement-shaped label is attributed against it. Every metric now prints `value / evaluable` with the
+   N/A rows named, and the `headline` block (counts, denominators, the union draw lists, the non-comparable
+   draw) is written into `research/traces/constraint_integration.json`. Re-run whole-corpus:
+   **`3 target / 42 | clean 1 | whack-a-mole 2 | pareto 1/42 | integration 1/42 | union-integration 1/9 |
+   net regressions 20`**; union bar evaluable on 3/15 draws, satisfied on 1 (draw 12). The union bar is now
+   honest enough to be adopted as an EXP-013 gate clause.
+3. **Trace anatomy** of the exp-012 trajectories (`scripts/trace_study.py` — does not exist yet; the
+   predictor itself is frozen and was scored over all 60 at commit `ea39d4b`), including draw 12's solve
+   read against the reactivation arm's 14 unemitted claims. Next tick's build.
+4. **Second cohort (draws 16–30) — decision: HOLD (not started), and it stays held by default.** At PARK its
+   job is interval-narrowing only: with 1/15 on the treatment arm, 15 more draws cannot reach the 0.30 bar
+   (that would need 9/30) and cannot clear p<0.05, so it cannot move the verdict — it buys precision at
+   ≈$0.13 and ≈8 h of serialized host for a parked result. The more valuable next spend is EXP-013's
+   calibrated substrate. **Revisit only if** (a) EXP-013 is blocked and the host would otherwise idle, or
+   (b) reactivation is promoted to the *primary* hypothesis and needs a rate estimate — in which case the
+   cohort is scored separately and never merged with B1/B2.
 5. **EXP-013 pre-registration** (authored before its runs): cross-attempt transfer, the conflict-bearing
    record (rung 4), the `C0/C1` field-vs-artifacts ablation, the clean-conversion **hard gate clause**,
    and the `HYP-015` §4 calibration that also becomes the predictor's prospective test. `HYP-018`

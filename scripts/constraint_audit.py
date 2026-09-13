@@ -36,6 +36,23 @@ Labels, per (draw, arm), against that draw's OWN cold baseline (A_cold):
                       (improved sets across A_R1 / C_single_R1 / C_react_R1) is satisfied
                       by this arm with no regression -- this is the X intersection Y bar
 
+REPAIRED 2026-09-13 (instrument only: no threshold, no gate math, no verdict touched) after the
+EXP-012 verdict read this instrument's own headline. Three labels can be VACUOUS, and a vacuous
+True is a fabricated reading:
+
+  * `integration_union` on an EMPTY union. `all()` over the empty set is True, but on a draw where
+    no arm improved anything there is no union to satisfy -- the bar is **N/A**, not a pass.
+    EXP-012: 11 of 15 draws. (This is why the first headline said `union-integration 19`.)
+  * `constraint_integration` when the baseline failed NOTHING: there is no failed property to
+    integrate, so there is nothing for the label to be about.
+  * every improvement-shaped label when the cold baseline is NOT COMPARABLE -- a baseline that
+    died at COLLECTION carries an all-false vector that never reached the property level, so
+    "the arm improved on it" is not attributable to the arm. EXP-012: 1 draw (2). The raw
+    improved/regressed sets are still recorded; the labels are None with a reason.
+
+A metric is now reported as `value / evaluable` with the N/A rows counted and named, so no
+headline can be quoted without its denominator. `headline` is written into the JSON too.
+
 HOST GATE: replays run the frozen checker, so this script refuses to run while the host
 is starved (the same rule the EXP-012 driver uses: load1 > max(6 * ncpu, 48)). A paid
 draw in flight must not be starved by the lab's own auditing. Override with --force and
@@ -105,11 +122,29 @@ def replays_for(draws: set[int] | None) -> list[tuple[int, str, Path]]:
     return out
 
 
-def label(baseline: dict, arm: dict, union_improved: set[str], core: str) -> dict:
+DERIVED = ("target_conversion", "clean_conversion", "whack_a_mole", "pareto_improvement",
+           "net_regression", "constraint_integration", "integration_union")
+
+# N/A reasons, kept as constants so the summary can count them without re-deriving prose.
+EMPTY_UNION = ("empty union: no arm improved anything on this draw, so there is no union of "
+               "constraints to satisfy")
+NONCOMPARABLE = ("the cold baseline failed at COLLECTION (or crashed): its all-false vector never "
+                 "reached the property level, so no improvement on it is attributable to the arm")
+
+
+def label(baseline: dict, arm: dict, union_improved: set[str], core: str,
+          comparable: bool = True) -> dict:
+    """Labels for one (arm, draw) against that draw's OWN cold baseline.
+
+    A label is None (N/A) -- never True -- when it would be vacuously true: an empty union,
+    a baseline with nothing left to integrate, or a baseline that is not comparable at all.
+    See the module docstring's REPAIRED note; the reasons land in `na` so the JSON explains
+    itself instead of asking a reader to reconstruct the logic."""
     imp = {k for k in baseline if not baseline[k] and arm.get(k)}
     reg = {k for k in baseline if baseline[k] and not arm.get(k)}
     target = bool(arm.get(core)) and not baseline.get(core, False)
-    return {
+    baseline_failed = [k for k in baseline if not baseline[k]]
+    row = {
         "improved": sorted(imp), "regressed": sorted(reg),
         "target_conversion": target,
         "clean_conversion": target and not reg,
@@ -120,9 +155,23 @@ def label(baseline: dict, arm: dict, union_improved: set[str], core: str) -> dic
         # Found on EXP-012 draw 7, where the single-pass colony dropped test_iv without
         # gaining test_iii.
         "net_regression": bool(reg) and not imp,
-        "constraint_integration": (not reg) and all(arm.get(k) for k in baseline if not baseline[k]),
+        "constraint_integration": (not reg) and all(arm.get(k) for k in baseline_failed),
         "integration_union": (not reg) and all(arm.get(k) for k in union_improved),
+        "comparable_baseline": comparable,
+        "na": {},
     }
+    if not comparable:
+        for k in DERIVED:
+            row[k] = None
+            row["na"][k] = NONCOMPARABLE
+        return row
+    if not baseline_failed:
+        row["constraint_integration"] = None
+        row["na"]["constraint_integration"] = "the baseline failed nothing: nothing to integrate"
+    if not union_improved:
+        row["integration_union"] = None
+        row["na"]["integration_union"] = EMPTY_UNION
+    return row
 
 
 def main() -> int:
@@ -173,48 +222,97 @@ def main() -> int:
         return 4
 
     rows = []
+    noncomparable: list[dict] = []
     for d in sorted({k[0] for k in vec}):
         base = vec.get((d, COLD))
         if base is None:
             print(f"\ndraw {d}: no cold baseline vector — arms skipped")
             continue
+        bmeta = meta.get((d, COLD), {})
+        # Comparable iff the cold baseline reached the property level: either it passed (exit 0,
+        # no failure mode) or it failed a PROPERTY. A baseline that died at COLLECTION carries an
+        # all-false vector that is not a property vector, so no arm improvement on it is
+        # attributable to the arm. EXP-012 draw 2 is the case that produced this repair: its cold
+        # source died at COLLECTION and three of the corpus's four "Pareto improvements" were
+        # comparisons against it.
+        comparable = bmeta.get("exit") == 0 or bmeta.get("failure_mode") == "PROPERTY"
+        if not comparable:
+            noncomparable.append({"draw": d, "exit": bmeta.get("exit"),
+                                  "failure_mode": bmeta.get("failure_mode"),
+                                  "file": bmeta.get("file")})
+            print(f"\ndraw {d}: cold baseline NOT COMPARABLE "
+                  f"(exit={bmeta.get('exit')} mode={bmeta.get('failure_mode')}) — its arms' "
+                  f"derived labels are N/A; raw improved/regressed sets are still recorded")
         arms = {a_: vec[(d, a_)] for a_ in ARMS if (d, a_) in vec}
         union: set[str] = set()
         for a_, v in arms.items():
             union |= {k for k in base if not base[k] and v.get(k)}
+        if union:
+            print(f"draw {d}: union of arm-improved constraints = "
+                  f"{sorted(k.split('_')[1] for k in union)}")
         for a_, v in arms.items():
-            lab = label(base, v, union, core)
+            lab = label(base, v, union, core, comparable)
             rows.append({"draw": d, "arm": a_, **lab, "meta": meta[(d, a_)]})
 
     if not rows:
         print("\nno complete draw (cold baseline + at least one arm) in scope")
         return 1
 
+    def tally(key: str) -> tuple[int, int]:
+        return (sum(1 for r in rows if r[key] is True),
+                sum(1 for r in rows if r[key] is not None))
+
+    counts = {k: tally(k)[0] for k in DERIVED}
+    evaluable = {k: tally(k)[1] for k in DERIVED}
+    ndraws = len({r["draw"] for r in rows})
+    u_draws = sorted({r["draw"] for r in rows if r["integration_union"] is not None})
+    u_sat = sorted({r["draw"] for r in rows if r["integration_union"] is True})
+    u_empty = sorted({r["draw"] for r in rows if r["na"].get("integration_union") == EMPTY_UNION})
+    nc_draws = sorted({c["draw"] for c in noncomparable})
+    headline = {
+        "n_rows": len(rows), "n_draws": ndraws,
+        "counts": counts, "evaluable": evaluable,
+        "na_rows": {k: len(rows) - evaluable[k] for k in DERIVED},
+        "union_evaluable_draws": u_draws, "union_satisfied_draws": u_sat,
+        "union_empty_draws": u_empty, "non_comparable_draws": noncomparable,
+    }
+
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps({"core_property": core, "core_source": core_src,
-                                "rows": rows}, indent=1))
+                               "rows": rows, "headline": headline}, indent=1))
+
+    def cell(r: dict, k: str) -> str:
+        return "n/a" if r[k] is None else str(r[k])
 
     print(f"\n{'draw':>4} {'arm':12} {'target':>6} {'clean':>5} {'pareto':>6} "
           f"{'integ':>5} {'union':>5}  regressed")
     for r in rows:
-        print(f"{r['draw']:>4} {r['arm']:12} {str(r['target_conversion']):>6} "
-              f"{str(r['clean_conversion']):>5} {str(r['pareto_improvement']):>6} "
-              f"{str(r['constraint_integration']):>5} {str(r['integration_union']):>5}  "
+        print(f"{r['draw']:>4} {r['arm']:12} {cell(r, 'target_conversion'):>6} "
+              f"{cell(r, 'clean_conversion'):>5} {cell(r, 'pareto_improvement'):>6} "
+              f"{cell(r, 'constraint_integration'):>5} {cell(r, 'integration_union'):>5}  "
               f"{','.join(p.split('_')[1] for p in r['regressed']) or '-'}")
 
-    print("\n--- headline ---")
-    tgt = sum(r["target_conversion"] for r in rows)
-    clean = sum(r["clean_conversion"] for r in rows)
-    wam = sum(r["whack_a_mole"] for r in rows)
-    par = sum(r["pareto_improvement"] for r in rows)
-    integ = sum(r["constraint_integration"] for r in rows)
-    union = sum(r["integration_union"] for r in rows)
-    nreg = sum(r["net_regression"] for r in rows)
-    print(f"target conversions {tgt}/{len(rows)} | clean {clean} | "
-          f"whack-a-mole {wam} | pareto {par} | integration {integ} | union-integration {union} "
-          f"| net regressions {nreg}")
-    if tgt and clean < tgt:
-        print(f"READING: {tgt - clean} of {tgt} conversions moved the solution across a "
+    print("\n--- headline (every metric over the rows where it is MEASURABLE; vacuous is N/A, "
+          "not a pass) ---")
+    print(f"{'metric':24} {'value':>7} {'evaluable':>10} {'N/A':>6}")
+    for k in DERIVED:
+        print(f"{k:24} {counts[k]:>7} {evaluable[k]:>10} {headline['na_rows'][k]:>6}")
+    print(f"\ntarget conversions {counts['target_conversion']}/{evaluable['target_conversion']} | "
+          f"clean {counts['clean_conversion']} | whack-a-mole {counts['whack_a_mole']} | "
+          f"pareto {counts['pareto_improvement']}/{evaluable['pareto_improvement']} | "
+          f"integration {counts['constraint_integration']}/{evaluable['constraint_integration']} | "
+          f"union-integration {counts['integration_union']}/{evaluable['integration_union']} | "
+          f"net regressions {counts['net_regression']}")
+    print(f"union bar: EVALUABLE (non-empty union) on {len(u_draws)}/{ndraws} draws — satisfied on "
+          f"{len(u_sat)} of those {u_sat}; N/A on {len(u_empty)} draws with an empty union {u_empty}"
+          f" and on {len(nc_draws)} non-comparable baseline draw(s) {nc_draws}")
+    if noncomparable:
+        print("non-comparable cold baselines (all derived labels N/A, raw sets kept): "
+              + "; ".join(f"draw{c['draw']} (exit={c['exit']} mode={c['failure_mode']})"
+                          for c in noncomparable))
+    if counts["target_conversion"] and counts["clean_conversion"] < counts["target_conversion"]:
+        print(f"READING: {counts['target_conversion'] - counts['clean_conversion']} of "
+              f"{counts['target_conversion']} conversions moved the solution across a "
               f"constraint boundary instead of repairing the constraint. By this metric "
               f"Myrmidon has demonstrated constraint SUBSTITUTION, not integration.")
     print(f"\nwritten: {OUT}")

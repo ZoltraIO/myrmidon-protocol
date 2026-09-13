@@ -70,20 +70,29 @@ burning its budget and returning nothing — a first-class reliability endpoint,
 even though one was re-claimed). The honest reading: *reactivation buys conversion at ~3× price and pays for
 it partly in unemitted work; whether that is a mechanism or a cost is EXP-013's question.*
 
-## 4. Two limits of the auditor's own headline (found this tick, before they could be quoted as fact)
+## 4. Two reporting defects in the auditor's own headline — **repaired and re-run (2026-09-13)**
 
-1. **`union-integration 19` is mostly vacuous.** The union bar is `all()` over the draw's union of
+1. **`union-integration 19` is mostly vacuous.** The union bar was `all()` over the draw's union of
    arm-improved constraints; on 11 of 15 draws no arm improved anything, the union is empty, and `all()`
-   returns **True**. The measurable count is **2 of the 4** draws with a non-empty union. The bar must
-   report **N/A** on an empty union, not a pass.
+   returned **True**. The bar must report **N/A** on an empty union, not a pass.
 2. **Draw 2's "Pareto improvements" are not attributable.** Draw 2's cold source was a **COLLECTION**
-   failure — baseline vector all-false — so its three Pareto rows are measured against a broken artifact.
-   Excluding it, the only non-vacuous Pareto improvement in the corpus is draw 12.
+   failure — baseline vector all-false — so its three Pareto rows were measured against a broken artifact.
 
-Neither touches the frozen gate; both are instrument-reporting defects to repair before EXP-013 uses the
-union bar as a gate clause. **This is the second time an auditor number needed a caveat the auditor did not
-print** (the first: the `..._credits_once` / `..._commits_once` hard-code, `SYN-011` appendix). An instrument
-whose output is quoted as a headline owes the reader its denominator and its N/A cases.
+Neither touches the frozen gate; both were repaired **before** EXP-013 uses the union bar as a gate clause,
+and the whole corpus was re-audited at $0.00. **This is the second time an auditor number needed a caveat the
+auditor did not print** (the first: the `..._credits_once` / `..._commits_once` hard-code, `SYN-011`
+appendix), and the fix is now structural: every metric prints as `value / evaluable` with its N/A rows
+counted and named, and the same summary is written into the JSON under `headline`.
+
+**Repaired headline, verbatim:**
+
+> `target conversions 3/42 | clean 1 | whack-a-mole 2 | pareto 1/42 | integration 1/42 | union-integration 1/9 | net regressions 20`
+>
+> `union bar: EVALUABLE (non-empty union) on 3/15 draws — satisfied on 1 of those [12]; N/A on 11 draws with an empty union [1, 3, 4, 5, 6, 8, 9, 10, 13, 14, 15] and on 1 non-comparable baseline draw(s) [2]`
+
+So: **3 target conversions, 1 clean, 2 substitutions, 1 self-integration (d12), 20 net regressions, at most
+1 non-vacuous Pareto improvement (d12), and a union bar satisfied exactly once — by the solve.** The two
+numbers the verdict rests on did not move; the two that were inflated did.
 
 ## 5. Binding consequences adopted
 
@@ -126,12 +135,19 @@ survivor.
 
 ## 8. Next, in order
 
-1. **Do not start the second cohort yet.** Draws 16–30 are pre-authorized within the same stop-line and scored
-   separately; with PARK, their job is interval-narrowing only. Spend decision deferred to the next tick after
-   this synthesis is committed.
-2. **Repair the auditor's union/Pareto reporting** (instrument only): N/A on empty union; flag
-   COLLECTION/CRASHED baselines as non-comparable. Re-run `--all`; the headline should restate as *3 target,
-   1 clean, ≤1 non-vacuous Pareto*.
+1. **Second cohort (draws 16–30) — HELD, decided 2026-09-13.** Draws 16–30 are pre-authorized within the
+   same stop-line and scored separately; with PARK their job is interval-narrowing only and they cannot
+   reach the 0.30 bar (that would need 9/30) or clear p<0.05, so the verdict cannot move. ≈$0.13 and ≈8 h of
+   serialized host for a parked result, against EXP-013's calibrated substrate as the better next spend.
+   Revisit only if EXP-013 blocks (idle host) or reactivation is promoted to the primary hypothesis; the
+   cohort is never merged with B1/B2.
+2. **Repair the auditor's union/Pareto reporting — DONE (instrument only).** `integration_union` is N/A on
+   an empty union; `constraint_integration` is N/A when the baseline failed nothing; a COLLECTION/CRASHED
+   cold baseline makes a draw non-comparable and N/As its improvement-shaped labels. Every metric now prints
+   as `value / evaluable` and writes a `headline` block into the trace JSON. Re-run whole-corpus:
+   **`3 target/42 | clean 1 | whack-a-mole 2 | pareto 1/42 | integration 1/42 | union-integration 1/9 | net
+   regressions 20`**, union bar evaluable on 3/15 draws and satisfied once (draw 12). The union bar is now
+   honest enough for EXP-013's gate clause.
 3. **Trace anatomy** of the 60 trajectories (`scripts/trace_study.py`), with draw 12's solve read against the
    reactivation arm's 14 unemitted claims.
 4. **Pre-register EXP-013** before its runs: cross-attempt transfer (attempt-1 → attempt-2), the
