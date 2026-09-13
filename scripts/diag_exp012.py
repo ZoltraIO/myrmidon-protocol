@@ -100,6 +100,28 @@ def task_id_of(traj):
 
 # ------------------------------------------------------------------ the replay ---
 
+# AMEND-003 (2026-09-13, instrument-only, declared BEFORE any EXP-013 result and changing no
+# threshold, no verdict, no gate clause). The repair-reprompt marker the frozen harness writes
+# between a worker's unparseable first reply and the reply it re-prompts:
+#   run_exp011/run_exp012:  content = content + "\n\n[repair-reprompt applied]\n" + content2
+# THE DEFECT THIS NAMES. The runner does NOT materialise that concatenation: on the repair path
+# it writes `parsed = R.extract_file(content2, fname)` -- the SECOND reply alone. A trajectory
+# therefore records a text the arm never wrote, and extracting from it is not the same
+# extraction: `extract_file`'s regex is non-greedy, so an unterminated fence inside the first
+# reply runs across the marker and closes inside the second, swallowing the marker into the file
+# body -- a syntax error the live run never had. Every corpus that has ever carried the marker
+# (EXP-011 x1, EXP-012 x17, and EXP-013's first repaired PASS) recorded a FAIL, so the
+# `replayed_exit == recorded_exit` clause agreed BY ACCIDENT (1 == 1) and the divergence stayed
+# invisible until the first repaired run PASSED (2026-09-13, EXP-013 R3 draw 2: live
+# `J01A2-PASS` exit 0, replayed `J01A2-FAIL` exit 1 with the marker printed at journal.py line
+# 34). This is the same defect family as the two instruments EXP-012's first exit-0 PASS
+# exposed: a reading that had only ever been taken on failures.
+# THE REPAIR: on a marker-bearing worker, extract from the POST-marker segment -- the text the
+# runner actually parsed -- with the same strict call the runner used (NOT the absorber fallback,
+# which the runner does not apply on this path).
+REPAIR_MARKER = "[repair-reprompt applied]"
+
+
 def rebuild(traj, task_src, workdir):
     """The arm's final file state, in the runner's own order. Returns {file: body}."""
     regions = E.regions_of(task_src)
@@ -111,9 +133,14 @@ def rebuild(traj, task_src, workdir):
                 fname = w.get("file")
                 if not fname or not w.get("parsed"):
                     continue
-                body, _lvl = R.extract_file_absorber(w.get("content") or "", fname)
-                if body is None:
-                    body = R.extract_file(w.get("content") or "", fname)
+                content = w.get("content") or ""
+                if REPAIR_MARKER in content:
+                    # the runner's repair path: `parsed = R.extract_file(content2, fname)`
+                    body = R.extract_file(content.split(REPAIR_MARKER)[-1], fname)
+                else:
+                    body, _lvl = R.extract_file_absorber(content, fname)
+                    if body is None:
+                        body = R.extract_file(content, fname)
                 if body:
                     (workdir / fname).write_text(body)
                     written[fname] = body

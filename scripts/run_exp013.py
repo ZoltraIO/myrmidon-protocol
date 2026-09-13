@@ -51,6 +51,8 @@ Usage:
   python3 scripts/run_exp013.py --react-check       # ZERO live calls: the colony geometry rule
   python3 scripts/run_exp013.py --record-check      # ZERO live calls: the RECORDER protocol
   python3 scripts/run_exp013.py --admission         # ZERO live calls: A-0 from draws 1-5
+  python3 scripts/run_exp013.py --re-derive R3 2    # ZERO live calls: re-read an existing
+                                                    # trajectory whose run died mid-recording
   python3 scripts/run_exp013.py A0_cold 1           # one live run (substrate + gate + dry first)
   python3 scripts/run_exp013.py R4 1                # ...
   python3 scripts/run_exp013.py --score             # trajectories -> results.json
@@ -1574,6 +1576,71 @@ def complete_attempt_013(arm, draw, raw_path, rc, seed, blocks, record, recorder
     return rec["checker_exit"]
 
 
+def re_derive(arm, draw):
+    """Close the books on a trajectory whose RUN already happened — offline, $0.00, no model call.
+
+    When a producer returns, `complete_attempt_013` relocates/stamps the trajectory, derives its
+    `record_013`, emits the hill events, closes the counter and closes the ledger attempt. On
+    2026-09-13 R3 draw 2 died INSIDE the third step: the recording site's replay check raised a
+    false alarm from the replay instrument's repair-marker defect (diag_exp012 AMEND-003) — the
+    live run had rendered `J01A2-PASS` and the instrument rebuilt a file the arm never wrote. The
+    trajectory — the evidence the paid run actually produced — was already on disk; only the
+    reading and the two bookkeeping rows were missing. This op reconstructs exactly those three
+    things FROM the trajectory itself, with the instrument repaired, so a recorded PASS is neither
+    thrown away nor re-bought. Refuses to overwrite a record, and refuses a draw with no
+    trajectory: a record is a reading of evidence, never a substitute for it.
+    """
+    p = traj_path(arm, draw)
+    if not p.exists():
+        raise SystemExit(f"REFUSING to re-derive {arm} draw {draw}: no trajectory at {p.name} — "
+                         "there is no evidence to re-read.")
+    t = _read_json(p)
+    if t.get("record_013"):
+        raise SystemExit(f"REFUSING to re-derive {arm} draw {draw}: {p.name} already carries a "
+                         "record — a recorded reading is never overwritten.")
+    rec = derive_record_013(p, frozen_task_src(), call_log=t.get("call_log") or [], write_into=p)
+    if not _hill_events_present(p.name):
+        E._emit_hill_events(p)
+    ctr = counter_path(arm, draw)
+    c = (_read_json(ctr) if ctr.exists() else
+         {"arm": arm, "draw": draw, "experiment": "EXP-013", "attempts": 1})
+    c.update({"status": "done", "finished_at": R.now_iso(), "checker_exit": rec["checker_exit"],
+              "checker_state": rec["checker_state"], "failure_mode": rec["failure_mode"],
+              "conversion": rec["conversion"], "cost_usd": rec["cost_usd"],
+              "tool_calls": rec["tool_calls"], "rounds": rec["rounds"],
+              "wall_clock_s": rec["wall_clock_s"], "re_derived_offline": True})
+    _write_json(ctr, c)
+    _ledger_append({"event": "attempt_finished", "arm": arm, "draw": draw,
+                    "attempt": int(c.get("attempts", 1)), "cost_usd": rec["cost_usd"],
+                    "tool_calls": rec["tool_calls"], "checker_exit": rec["checker_exit"],
+                    "checker_state": rec["checker_state"], "failure_mode": rec["failure_mode"],
+                    "conversion": rec["conversion"], "trajectory": p.name,
+                    "note": "record re-derived OFFLINE from the trajectory the paid run itself "
+                            "wrote; the original attempt ended inside the recording site "
+                            "(replay-marker defect, diag_exp012 AMEND-003). No model call, no "
+                            "lane key, nothing re-bought."})
+    assert_seed_identical(draw)
+    print(f"RE-DERIVED {p.name}: state={rec['checker_state']} mode={rec['failure_mode']} "
+          f"conversion={rec['conversion']} failing={rec['failing_properties']} "
+          f"replay_agrees={rec['replay_agrees']} cost=${rec['cost_usd']:.6f} "
+          f"calls={rec['tool_calls']} ct={rec['completion_tokens']} rounds={rec['rounds']}",
+          flush=True)
+    print(f"SPEND so far: ${cumulative_spend():.6f} of the ${STOP_LINE_USD:.2f} stop-line "
+          f"({ledger_totals()[3]})", flush=True)
+    return rec["checker_exit"]
+
+
+def _hill_events_present(traj_name):
+    """True when this trajectory's events are already in the Hill ledger (never double-emit)."""
+    fp = LAB / "hills" / "hill-v0" / "events" / "hill_events.jsonl"
+    if not fp.exists():
+        return False
+    try:
+        return any(traj_name in line for line in fp.read_text().splitlines())
+    except OSError:
+        return False
+
+
 def run_arm(arm, draw):
     """One live run of one arm. Counters first, key last; a completed counter is never rerun."""
     ok, why = arm_ok(arm, draw, live=True)
@@ -2303,6 +2370,11 @@ def main():
             return record_check()
     if args[0] == "--admission":
         return admission()
+    if args[0] == "--re-derive":
+        if len(args) != 3:
+            raise SystemExit("usage: --re-derive <arm> <draw>  (offline, $0.00: re-reads a "
+                             "trajectory the run itself wrote; never a substitute for a run)")
+        return re_derive(args[1], int(args[2]))
     if args[0] == "--spend":
         return spend_report()
     if args[0] == "--reconcile-spend":

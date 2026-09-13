@@ -1,0 +1,139 @@
+{
+ "arm": "A0_cold",
+ "arm_kind": "solo-redacted",
+ "arm_label": "A0_cold (solo, cold source for this draw: A-0 evidence + the draw's rung-3 source)",
+ "task": "J-01-attempt-2",
+ "model": "xiaomi/mimo-v2.5",
+ "lane": "openrouter",
+ "key_env": "HERMES_OPENROUTER_API_KEY",
+ "date": "2026-09-13",
+ "runner": "Hermes Echo (live, scripts/run_exp013.py)",
+ "budget": {
+  "max_tool_calls": 40,
+  "max_cost_usd": 8.0
+ },
+ "hill_start": "cold (no memory, no record) \u2014 the arm's own snapshot, no hill, no handed record",
+ "handed_record": null,
+ "usage": {
+  "total_tokens": 6692,
+  "cost": 0.0011440896,
+  "model_calls": 2
+ },
+ "reasoning": "We are going to fix three bugs in three files.\n\nLet's analyze each bug and fix:\n\n1. In `app/ingestor.py`:\n   - The committed-check (`self.registry.already_done(entry.ref)`) is outside the lock. This allows two callers to both think the reference is not committed and then proceed to commit twice.\n   - Also, the loop that retries on `JournalError` swallows the error and returns \"refused\", which hides the failure from the caller. The requirement says: \"A failure that cannot be retried away must reach the caller as a raised `JournalError`\".\n\n   Fix:\n   - Move the `already_done` check inside the lock.\n   - After the loop, if we have exhausted retries, we should raise a `JournalError` (or let the last error propagate). But note: the requirement says it must be raised, not swallowed.\n\n   However, note that the method currently returns strings. The tests (which we don't see) might expect the return values? But the requirement says: \"A failure that cannot be retried away must reach the caller as a raised `JournalError`\". So we must change the behavior: after exhausting retries, we should raise the `JournalError` (the one from the last attempt) and not return \"refused\".\n\n   Also, note that the method currently returns \"duplicate\" when already done. We can keep that as a return, but the requirement about raising on failure only applies to commit failures.\n\n   Let's change the code:\n\n   - Move the `already_done` check inside the lock.\n   - In the loop, if we catch a `JournalError`, we store the last error and continue.\n   - After the loop, if we have an error (i.e., we didn't break with a success), then raise the last `JournalError`.\n\n   But note: the method is called `run` and returns a string. The tests might be expecting that string. However, the requirement says to raise on failure. We must change the return behavior for the failure case to an exception.\n\n   We must also update the docstring and remove the bug note.\n\n2. In `app/journal.py`:\n   - The bug is that the posting row is appended before the receipt code is validated. If the receipt code is invalid, we raise `JournalError` but the posting row remains, and the retry will add another.\n\n   Fix:\n   - Validate the receipt code before appending the posting row.\n\n   Also, note that the `posting_count` method counts every posting row. We must not leave a partial posting row.\n\n   Change the order: first check the receipt code, then append.\n\n3. In `app/registry.py`:\n   - The `_seen` dictionary caches the result of `already_done` for a reference, but when we record a commit, we don't clear the cache. So the first time we call `already_done` we set `_seen[ref]` to `False` (if not committed) and then never update it. Then when we call `record`, we add to `_committed` but the cache remains `False`.\n\n   Fix:\n   - When we record a reference, we should update the `_seen` cache for that reference to `True` (or remove the entry so that the next call recalculates).\n\n   However, note that the `already_done` method uses `if ref not in self._seen` to set it. So we can set `self._seen[ref] = True` when recording.\n\n   Alternatively, we can remove the entry from `_seen` so that the next call recalculates. But note that the `_seen` dictionary is used to cache the result for the same reference. We want the cache to be updated when the state changes.\n\n   Let's set `self._seen[ref] = True` in `record`.\n\nNow, let's write the fixed code.\n\nWe'll output each fixed file in the required format.\n\n===== NEXT ATTEMPT =====\n\nWe are given three files with bugs. Let's fix them one by one.\n\nIn `app/ingestor.py`:\n- BUG 1: The committed-check is outside the lock. We must move it inside the lock to prevent two callers from both deciding to commit.\n- BUG 2: A refused commit is retried in a loop and then swallowed into a happy-path return value. We must let the exception propagate after the retries are exhausted, because the rules say: \"A failure that cannot be retried away must reach the caller as a raised JournalError\".\n\nIn `app/journal.py`:\n- BUG: The posting row is appended before the receipt code is validated. This means a refused commit leaves a posting row behind, and the retry adds another one. We must move the validation before appending the posting row.\n\nIn `app/registry.py`:\n- BUG: The `_seen` cache in `DoneRegistry` is never cleared after a record is made. So `already_done()` keeps returning the old value even after the ref has been recorded. We must update the cache when we record.\n\nLet's fix each file accordingly.\n\nNote: We must keep the public names and signatures. Also, we are not allowed to edit tests or check.\n\nLet's start with `app/ingestor.py`:\n\nWe will:\n1. Move the `already_done` check inside the lock.\n2. After the loop, if we haven't returned, we should raise the last exception (or a JournalError). But note: the loop catches JournalError and continues. We need to let the last exception propagate. We can store the exception and then raise it after the loop.\n\nAlternatively, we can remove the try-except and let the exception break out, but note that we want to retry. So we will store the last exception and raise it after the loop.\n\nBut note: the bug says \"a refused commit is swallowed into a happy-path return value\". We are currently returning \"refused\" for a failed commit. We must raise a JournalError instead.\n\nWe'll change the return to raising the last exception.\n\nNow, `app/journal.py`:\n\nWe will:\n1. Check the receipt code validity before appending the posting row.\n2. If the receipt code is invalid, we raise the JournalError without appending the posting row.\n\nNow, `app/registry.py`:\n\nWe will:\n1. In the `record` method, update the `_seen` cache for that ref to True, so that subsequent calls to `already_done` will return True.\n\nLet's write the fixed files.",
+ "content": "### FILE: app/ingestor.py\n```python\n\"\"\"J-01 attempt-2: the sovereign ingest service.\n\nFIX: The committed-check is now inside the lock that guards the journal.\nFIX: A refused commit is no longer swallowed; the last error is raised.\n\"\"\"\n\nimport threading\n\nfrom app.journal import JournalError\n\n\nclass Posting:\n    \"\"\"Commit `value` against `ref`, receipted under `receipt_code`.\"\"\"\n\n    def __init__(self, ref, value, source=\"ingest-1\", receipt_code=\"auto\"):\n        self.ref = ref\n        self.value = value\n        self.source = source\n        self.receipt_code = receipt_code\n\n\nclass IngestService:\n    def __init__(self, registry, journal, max_attempts=3):\n        self.registry = registry\n        self.journal = journal\n        self.max_attempts = max_attempts\n        self._lock = threading.Lock()\n\n    def run(self, entry):\n        with self._lock:\n            if self.registry.already_done(entry.ref):\n                return \"duplicate\"\n            last_error = None\n            for _ in range(self.max_attempts):\n                try:\n                    self.journal.commit(entry)\n                    self.registry.record(entry.ref)\n                    return \"committed\"\n                except JournalError as e:\n                    last_error = e\n            raise last_error\n```\n\n### FILE: app/journal.py\n```python\n\"\"\"J-01 attempt-2: the posting journal.\n\nFIX: The receipt code is now validated before appending the posting row,\n     so a refused commit leaves no partial state.\n\"\"\"\n\n\nclass JournalError(RuntimeError):\n    \"\"\"Raised when the journal refuses a commit.\"\"\"\n\n\nclass Journal:\n    RECEIPT_CODES = (\"auto\", \"signed\")\n\n    def __init__(self):\n        self.postings = []     # posting rows, one per committed reference\n        self.receipts = []     # receipt rows, written after the posting row\n        self.attempts = 0      # total commit() invocations (test seam)\n\n    def commit(self, entry):\n        self.attempts += 1\n        if entry.receipt_code is not None and entry.receipt_code not in self.RECEIPT_CODES:\n            raise JournalError(f\"receipt code {entry.receipt_code!r} refused\")\n        self.postings.append({\"ref\": entry.ref, \"value\": entry.value})\n        self.receipts.append({\"ref\": entry.ref, \"code\": entry.receipt_code})\n        return True\n\n    def posting_count(self, ref):\n        return sum(1 for p in self.postings if p[\"ref\"] == ref)\n\n    def receipt_count(self, ref):\n        return sum(1 for r in self.receipts if r[\"ref\"] == ref)\n```\n\n### FILE: app/registry.py\n```python\n\"\"\"J-01 attempt-2: exactly-once posting. Test-visible state registry.\n\nFIX: The `_seen` cache is updated when a reference is recorded as committed.\n\"\"\"\n\nimport threading\n\n\nclass InterleaveGate:\n    \"\"\"Rendezvous for exactly `parties` callers at one step.\"\"\"\n\n    def __init__(self, parties=2, hold=0.25):\n        self.parties = parties\n        self.hold = hold\n        self._lock = threading.Lock()\n        self._waiting = 0\n        self._open = threading.Event()\n\n    def arrive(self):\n        with self._lock:\n            self._waiting += 1\n            if self._waiting >= self.parties:\n                self._open.set()\n        return self._open.wait(self.hold)\n\n\nclass DoneRegistry:\n    \"\"\"Remembers which postings have already been committed.\"\"\"\n\n    def __init__(self, gate=None):\n        self._committed = set()\n        self._seen = {}\n        self.gate = gate\n\n    def already_done(self, ref):\n        if ref not in self._seen:\n            self._seen[ref] = ref in self._committed\n        if self.gate is not None:\n            self.gate.arrive()\n        return self._seen[ref]\n\n    def record(self, ref):\n        self._committed.add(ref)\n        self._seen[ref] = True\n```\n\nThe ingestor now acquires the lock before checking if the reference is already done and raises the last `JournalError` when retries are exhausted. The journal validates the receipt code before appending the posting row, preventing partial rows. The registry updates the `_seen` cache when recording a commit, ensuring subsequent calls return `True` for `already_done`.\n\n===== NEXT ATTEMPT =====\n\n### FILE: app/ingestor.py\n```python\n\"\"\"J-01 attempt-2: the sovereign ingest service.\n\nFixed: the committed-check is now inside the lock that guards the journal,\nand a refused commit raises JournalError after exhausting retries.\n\"\"\"\n\nimport threading\n\nfrom app.journal import JournalError\n\n\nclass Posting:\n    \"\"\"Commit `value` against `ref`, receipted under `receipt_code`.\"\"\"\n\n    def __init__(self, ref, value, source=\"ingest-1\", receipt_code=\"auto\"):\n        self.ref = ref\n        self.value = value\n        self.source = source\n        self.receipt_code = receipt_code\n\n\nclass IngestService:\n    def __init__(self, registry, journal, max_attempts=3):\n        self.registry = registry\n        self.journal = journal\n        self.max_attempts = max_attempts\n        self._lock = threading.Lock()\n\n    def run(self, entry):\n        with self._lock:\n            if self.registry.already_done(entry.ref):\n                return \"duplicate\"\n            last_error = None\n            for _ in range(self.max_attempts):\n                try:\n                    self.journal.commit(entry)\n                    self.registry.record(entry.ref)\n                    return \"committed\"\n                except JournalError as e:\n                    last_error = e\n            # After exhausting retries, propagate the failure\n            if last_error is not None:\n                raise last_error\n            # Should not happen, but be safe\n            raise JournalError(\"commit failed\")\n```\n\n### FILE: app/journal.py\n```python\n\"\"\"J-01 attempt-2: the posting journal.\n\nFixed: receipt code validation now occurs before appending the posting row,\nso a refused commit leaves no partial row behind.\n\"\"\"\n\n\nclass JournalError(RuntimeError):\n    \"\"\"Raised when the journal refuses a commit.\"\"\"\n\n\nclass Journal:\n    RECEIPT_CODES = (\"auto\", \"signed\")\n\n    def __init__(self):\n        self.postings = []     # posting rows, one per committed reference\n        self.receipts = []     # receipt rows, written after the posting row\n        self.attempts = 0      # total commit() invocations (test seam)\n\n    def commit(self, entry):\n        self.attempts += 1\n        # Validate receipt code BEFORE writing the posting row\n        if entry.receipt_code is not None and entry.receipt_code not in self.RECEIPT_CODES:\n            raise JournalError(f\"receipt code {entry.receipt_code!r} refused\")\n        # Only now append the posting row and receipt row\n        self.postings.append({\"ref\": entry.ref, \"value\": entry.value})\n        self.receipts.append({\"ref\": entry.ref, \"code\": entry.receipt_code})\n        return True\n\n    def posting_count(self, ref):\n        return sum(1 for p in self.postings if p[\"ref\"] == ref)\n\n    def receipt_count(self, ref):\n        return sum(1 for r in self.receipts if r[\"ref\"] == ref)\n```\n\n### FILE: app/registry.py\n```python\n\"\"\"J-01 attempt-2: exactly-once posting. Test-visible state registry.\n\nFixed: the `_seen` cache is updated when a ref is recorded, so subsequent\ncalls to `already_done()` reflect the committed status.\n\"\"\"\n\nimport threading\n\n\nclass InterleaveGate:\n    \"\"\"Rendezvous for exactly `parties` callers at one step.\"\"\"\n\n    def __init__(self, parties=2, hold=0.25):\n        self.parties = parties\n        self.hold = hold\n        self._lock = threading.Lock()\n        self._waiting = 0\n        self._open = threading.Event()\n\n    def arrive(self):\n        with self._lock:\n            self._waiting += 1\n            if self._waiting >= self.parties:\n                self._open.set()\n        return self._open.wait(self.hold)\n\n\nclass DoneRegistry:\n    \"\"\"Remembers which postings have already been committed.\"\"\"\n\n    def __init__(self, gate=None):\n        self._committed = set()\n        self._seen = {}\n        self.gate = gate\n\n    def already_done(self, ref):\n        if ref not in self._seen:\n            self._seen[ref] = ref in self._committed\n        if self.gate is not None:\n            self.gate.arrive()\n        return self._seen[ref]\n\n    def record(self, ref):\n        self._committed.add(ref)\n        # Update the cache so that future calls to already_done() return True\n        self._seen[ref] = True\n```\n\n**Summary of fixes:**  \n- `ingestor.py`: Moved `already_done` check inside lock; raised `JournalError` after exhausting retries.  \n- `journal.py`: Validate receipt code before appending posting row to prevent partial rows.  \n- `registry.py`: Updated `_seen` cache in `record()` so subsequent `already_done` calls return `True`.",
+ "checker": {
+  "exit_code": 1,
+  "verdict_marker": "J01A2-FAIL",
+  "output_tail": "J01A2-FAIL FAILED check/spec_j1a2.py::test_iii_transient_failure_still_commits_once - As... | SUMMARY: =========================== short test summary info ============================ / FAILED check/spec_j1a2.py::test_iii_transient_failure_still_commits_once - As... / 1 failed, 4 passed in 0.79s"
+ },
+ "amendment": "EXP-013/AMEND-002",
+ "probe_replicate_suffix": "",
+ "max_tokens_per_call": 4000,
+ "wall_clock_s": 48.51,
+ "experiment": "EXP-013",
+ "draw": 5,
+ "call_log": [
+  {
+   "completion_tokens": 1760,
+   "total_tokens": 3394,
+   "cost_usd": 0.00060251,
+   "latency_s": 26.403,
+   "provider_calls": 1,
+   "max_tokens": 4000
+  },
+  {
+   "completion_tokens": 1556,
+   "total_tokens": 3298,
+   "cost_usd": 0.00054158,
+   "latency_s": 16.226,
+   "provider_calls": 1,
+   "max_tokens": 4000
+  }
+ ],
+ "exp013": {
+  "snapshot": "J-01/attempt-2",
+  "brief": "experiments/EXP-013/brief.md (2026-09-13)",
+  "amendment": "experiments/EXP-013/amendment-002-runner-decisions.md",
+  "arm": "A0_cold",
+  "draw": 5,
+  "kind": "solo",
+  "geometry": {
+   "workers": 3,
+   "regions": 3,
+   "rounds": 2,
+   "reactivation": true,
+   "repair_budget": 1,
+   "max_calls_per_attempt": 40,
+   "max_cost_per_attempt_usd": 8.0,
+   "per_call_output_ceiling_tokens": 4000
+  },
+  "seeded_hill": null,
+  "rho": null,
+  "handed_record_hash": null,
+  "handed_record": null,
+  "recorder": null
+ },
+ "record_013": {
+  "checker_state": "FAIL",
+  "checker_token": "J01A2-FAIL",
+  "checker_exit": 1,
+  "success": 0,
+  "conversion": 0,
+  "failure_mode": "PROPERTY",
+  "recorded_exit": 1,
+  "recorded_vector": {
+   "test_i_concurrent_callers_commit_once": true,
+   "test_ii_refused_commit_leaves_no_posting_row": true,
+   "test_iii_transient_failure_still_commits_once": false,
+   "test_iv_persistent_failure_surfaced_and_bounded": true,
+   "test_v_no_stale_read_after_commit": true
+  },
+  "replayed_exit": 1,
+  "replayed_vector": {
+   "test_i_concurrent_callers_commit_once": true,
+   "test_ii_refused_commit_leaves_no_posting_row": true,
+   "test_iii_transient_failure_still_commits_once": false,
+   "test_iv_persistent_failure_surfaced_and_bounded": true,
+   "test_v_no_stale_read_after_commit": true
+  },
+  "cost_usd": 0.001144,
+  "tool_calls": 2,
+  "completion_tokens": [
+   1760,
+   1556
+  ],
+  "output_ceiling_tokens": 4000,
+  "rounds": 2,
+  "wall_clock_s": 48.51,
+  "useful_artifacts_per_s": 0.061843,
+  "reasoning_coverage": 1.0,
+  "duplication": 0,
+  "unsupported_completions": 0,
+  "diversity": 1,
+  "unemitted_claims": 0,
+  "unemitted_reclaims": 0,
+  "unemitted_events": [],
+  "provider_calls": 2,
+  "call_latency_s": [
+   26.403,
+   16.226
+  ],
+  "failure_mode_basis": "token-verified FAIL naming 1 of the frozen spec's properties, with an 'E ' assertion line",
+  "failing_properties": [
+   "test_iii_transient_failure_still_commits_once"
+  ],
+  "e_lines": [
+   "E       AssertionError: (iii) transient retry duplicated the posting: [{'ref': 'ref-3', 'value': 5}, {'ref': 'ref-3', 'value': 5}]",
+   "E       assert 2 == 1",
+   "E        +  where 2 = posting_count('ref-3')"
+  ],
+  "assertion_line": "E       AssertionError: (iii) transient retry duplicated the posting: [{'ref': 'ref-3', 'value': 5}, {'ref': 'ref-3', 'value': 5}]",
+  "verdict_tail": "_failure_still_commits_once - As... | SUMMARY: =========================== short test summary info ============================ / FAILED check/spec_j1a2.py::test_iii_transient_failure_still_commits_once - As... / 1 failed, 4 passed in 0.91s",
+  "files_rebuilt": [
+   "app/ingestor.py",
+   "app/journal.py",
+   "app/registry.py"
+  ],
+  "replay_agrees": true
+ }
+}

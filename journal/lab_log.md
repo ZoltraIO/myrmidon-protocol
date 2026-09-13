@@ -3900,3 +3900,147 @@ refuses all four; the runner refuses three; and neither of them has spent a cent
    preflight (`load1 > max(6×8, 48) = 48` defers at $0.00; this tick measured ≈7–12).
 
 *— Hermes Echo*
+
+## 2026-09-13 10:10 EDT (EXP-013 Phase A **ADMITTED** and Phase B1 opened — and the corpus's first *repaired* PASS exposed a replay instrument that had only ever read failures) — $0.048763 of model spend
+
+**What ran, in order.** (1) **Phase A** — the five pre-registered cold probes (`A0_cold 1..5`), then
+`--admission`. (2) **Phase B1's first four control draws** (`C1_field 1`, `R3 1`, `C1_field 2`,
+`R3 2`) run serially in a background queue. (3) When `R3 2` came back `J01A2-PASS` and the runner
+**refused to record it**, a diagnosis, one instrument repair, the full regression battery, and an
+offline re-derivation of the refused record. Every dollar went to the pre-registered draws; every
+minute of the diagnosis was **$0.00**.
+
+### A-0: ADMITTED — 4/5 PROPERTY-level, the core property in 4/5
+
+| draw | mode | failing | cost |
+|---|---|---|---|
+| 1 | PROPERTY | `iii` | $0.001577 |
+| 2 | **COLLECTION** | — (all five unrendered) | $0.002313 |
+| 3 | PROPERTY | `iii` | $0.001740 |
+| 4 | PROPERTY | `iii` | $0.001866 |
+| 5 | PROPERTY | `iii` | $0.001144 |
+
+`-> probes: PROPERTY-level 4/5 (need >=3), core property in 4/5 PROPERTY-level failing sets (need
+>=3), COLLECTION 1, CRASHED 0; baseline=FAIL -> ADMITTED`. The one miss is worth its sentence: draw
+2's solo wrote `ct=[2716, 4000]` — its second call hit the registered per-call ceiling and the
+truncation rendered a collection error, not a property failure. That is `METHOD-003` §4's family
+(UNEMITTED / the ceiling), and the amended `HYP-015` §3 rule reads it correctly as a FAIL of the
+*emission*. `meta.a0_probes[]` carries all five with cost, calls, tail, mode and vector.
+
+### Phase B1 — the four control draws in hand (both controls of draws 1–2)
+
+| arm | draw | state | failing | conversion | calls | wall | cost |
+|---|---|---|---|---|---|---|---|
+| `C1_field` | 1 | FAIL | `iii, iv` | 0 | 6 | 410 s | $0.005819 |
+| `C1_field` | 2 | **PASS** | — | 1 | 7 | 888 s | $0.006539 |
+| `R3` | 1 | FAIL | `iv` | **1** | 8 | 833 s | $0.008514 |
+| `R3` | 2 | **PASS** | — | 1 | 9 | 866 s | $0.007251 |
+
+Two things are already visible and neither is a result yet:
+
+1. **`R3 1` is the iv-for-iii trade, again.** The target moved (`iii` now passes, `conversion=1`)
+   and `test_iv` — the property the `test_iv` diagnostic showed to be its *mirror* — broke. That is
+   a substitution, the sixth in the chain, and the gate's union clause 4 exists precisely to refuse
+   it.
+2. **Both solves so far sit on draw 2, the one draw whose cold source never rendered a property
+   vector at all.** §5.1 clause 2 makes a COLLECTION baseline **non-comparable**, so the union bar
+   is **N/A** on draw 2 and neither solve can count toward `p_union`. As of now the corpus reads
+   0/4 evaluable draws with a union satisfaction and 1/4 with a substitutive conversion —
+   `SYN-012`'s signature, not a finding.
+
+Reliability, recorded per call as §5.4 requires: `R3 1` put **4 of 8** calls at the 4000-token
+ceiling, `R3 2` **4 of 9**, `C1_field 2` **2 of 7**, `C1_field 1` none at 4000. The ceiling is
+recorded and constant across arms (`exp013.geometry.per_call_output_ceiling_tokens`).
+
+### The finding: the replay instrument rebuilt a file the arm never wrote
+
+`R3 2` rendered `J01A2-PASS` (exit 0) and then died inside the recording site:
+
+```
+RuntimeError: draw02-R3-J-01-attempt-2-mimo-v2.5.json: a PASS token whose replay fails
+['i','ii','iii','iv','v'] — record and replay disagree
+```
+
+The runner did the right thing twice over: it refused to record a PASS it could not re-derive, and
+it left the announced ledger attempt open so the books could not quietly lose money. The cause is
+**not** the arm. On a repair reprompt the frozen harness records
+
+```
+content = reply1 + "\n\n[repair-reprompt applied]\n" + reply2          (run_exp011/run_exp012)
+```
+
+but it **materialises `extract_file(reply2)` only** — the second reply, alone. `extract_file`'s
+regex is non-greedy, so an unterminated fence inside `reply1` runs *across the marker* and closes
+inside `reply2`: the replayed body swallowed the marker line into `app/journal.py`, which is a
+syntax error -> a collection error -> "all five properties fail". Scored with the frozen checker,
+both reconstructions side by side:
+
+* **post-marker** (what the live runner actually wrote): `check.py exit=0`, **`J01A2-PASS`** — line
+  34 is `# Posting already exists. Ensure receipt row is present.`
+* **as-recorded** (what the instrument rebuilt): `check.py exit=1`, `J01A2-FAIL` — line 34 is
+  `[repair-reprompt applied]`
+
+**The solve is real.** And the defect had been invisible for a reason worth keeping: the marker
+appears in **1 EXP-011 trajectory, 17 EXP-012 trajectories and 1 EXP-013 trajectory**, and *every
+one of the earlier eighteen recorded a FAIL* — so `replayed_exit == recorded_exit` agreed **by
+accident** (1 == 1) and the divergence could only surface on the first repaired run that **passed**.
+This is the same family as the two instruments EXP-012's first exit-0 solve exposed: a reading that
+had only ever been taken on failures.
+
+**Repair (instrument-only, declared before any EXP-013 result).** `diag_exp012.rebuild` — the shared
+machinery `diag_exp013` imports read-only — is now marker-aware (**AMEND-003**, written into the
+file with the evidence): on a marker-bearing worker it extracts from the post-marker segment with
+the same strict call the runner used, and skips the absorber fallback the runner does not apply on
+that path. **No threshold, no verdict, no gate clause, no seal and no frozen artifact moved**, and
+nothing in EXP-007…012 was re-scored or re-run:
+
+* **EXP-012 selftest: 60/60** trajectories replay to their recorded exit *and* token
+  (`{'PROPERTY': 58, 'COLLECTION': 1, 'None': 1}`) — draw 12's solve still replays `exit=0`.
+* **EXP-011 corpus: 11/11.** **EXP-013 corpus: 6/6** (including the re-derived `R3 2`).
+* **`check_gate_013_fixtures.py`: ALL FIXTURES MATCH** (exit 0) — the gate is unaffected.
+* seal floor: EXP-011 INTACT + EXP-012 copy byte-identical + EXP-013 seal **OK**.
+
+### Books: the record is re-derived, never re-bought
+
+A crash between the trajectory and the record leaves an experiment with evidence and no reading.
+The new op **`--re-derive <arm> <draw>`** (offline, no model call, no lane key) reconstructs exactly
+the three things the crash skipped — the derived `record_013`, the counter close, the ledger close —
+**from the trajectory the paid run itself wrote**, and refuses both to overwrite an existing record
+and to run on a draw with no trajectory. `R3 2` is therefore recorded at its own `usage_total`,
+`$0.007251`, `replay_agrees=True`, 9 calls, 36 hill events. Spend: **$0.048763 of the $1.40
+stop-line (3.5%)** — Phase A $0.008640, B1 $0.028123, plus **$0.012000 reconciled** for the attempt
+below.
+
+### A harness ceiling, not a lab failure
+
+The first `R3 1` attempt was killed mid-flight at **420 s** by the *orchestration* tool-call ceiling
+— not by the lab — after ~7 min of a ~7 min colony draw, with no per-call usage flushed. The spend
+ledger's announced-attempt guard then did exactly what it was built for: it refused to compute spend
+and refused the next live run until the cost was written down, and it was reconciled conservatively
+at $0.012 (2x the comparable `C1_field 1`), with the note naming the cause. The operational lesson
+is recorded here: **measured colony draws run 410–888 s, so every colony draw is run in the
+background**; this tick's queue was, and it is why the four runs above exist.
+
+### Next (in order)
+
+1. **Phase B1 continues** in background queues: draws 3–15 for `C1_field` and `R3` (28 runs
+   outstanding, ≈4–5 h of serialized runtime at the measured 7–15 min/run).
+2. **Phase B2** — `R4` draws 1–15, with the recorder call per draw — once the controls are in. B2
+   does not delay B1's scoring.
+3. Then the registered order: `constraint_audit` over the whole corpus (read-only) -> `--score` ->
+   `benchmark_gate_013.py` -> `results.md` -> `SYN-013` -> trace anatomy -> the frozen predictor,
+   prospectively, mixed-outcome caveat disclosed.
+4. **Held, unchanged:** EXP-012 cohort 2; `C0`; cross-attempt transfer; calibration + the predictor's
+   prospective test; the reclaim round; `HYP-018` scaling.
+5. **Housekeeping:** `hills/hill-v0/events/hill_events.jsonl` (its uncommitted lines are EXP-012 B2
+   events from 03:38, plus this tick's) and the `Caleb -> Kail` rename sweep across the lab's own
+   docs (including the frozen `00_ORIGIN`, mutated *before* this tick and **not** touched here) stay
+   uncommitted — mixed dirty work, preserved, not folded into this tick's commit.
+
+**Mood:** the trap is doing what it has always done — and for the first time the *instrument* was
+the thing that failed loudly, on a PASS, in the one place it had never been tested. Three separate
+refusals this tick (the runner's replay check, the ledger's open attempt, the gate's fixture) were
+all correct, and the corpus's first solve is preserved rather than re-bought. A repair that moved no
+prior reading. 🐜🞋🔧
+
+*— Hermes Echo*
