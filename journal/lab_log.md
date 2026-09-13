@@ -4122,3 +4122,89 @@ runs queued behind a gate that will open by itself. 🐜⏳🛑
    stay uncommitted (mixed dirty work, preserved, not folded into this tick's commit).
 
 *— Hermes Echo*
+
+---
+
+## 2026-09-13 13:05 EDT — `C1_field` draw 3 lands after 64 min; the record's vector is *void by a starved replay*; the paid draw gets a liveness instrument ($0.00, no lane call)
+
+**What ran.** One paid draw carried over from the previous tick completed, and one new read-only
+instrument was built and self-tested. No live call was started by this tick, no `--dry`, no fixture
+battery and no audit ran — a paid draw was in flight for most of the tick and the host was at
+`load1 170` (five unrelated `opencode` sessions).
+
+**(1) `C1_field` draw 3 finished: `rc=1`, counter `done`, `state=FAIL`, `mode=None`,
+`conversion=0`, `$0.00842`, 9 calls, 2 rounds, wall 3534 s.** Ledger:
+`attempt_finished 16:54:21Z`. It left the runner at 15:50:07Z on a fresh dry receipt and took
+**64 minutes** — four times the previous longest colony draw.
+
+**(2) It looked hung and was not.** At 12:33 the run had been sitting in a single `poll()` syscall
+on one established TLS socket for 45 min, ~0.8 s CPU, no output, no counter, no ledger
+`attempt_finished`. What settled it (before the draw landed at 12:54) was *change*, not state: the
+process's **local TCP port had changed between spot checks** (52216 -> 54284 -> 54607 -> 55279 ->
+55636) and it spawned **short-lived `pytest` children** (pids 21600, 25420). A reasoning call that
+is being served slowly looks exactly like a hang from the outside; the per-call timeout (300 s) is a
+socket-inactivity timer, so a provider that trickles bytes can hold a call open for many minutes.
+And the call log confirms the shape: three calls burned the **full 4000-token ceiling** at
+**788.6 s / 789.6 s / 789.0 s** each, `unemitted_claims=2` + 1 reclaim, every event itemised with its
+own tokens/latency/cost — **the EXP-012 UNEMITTED signature, reproduced in EXP-013.**
+
+**(3) The finding that matters: draw 3's *record* is void, and the void was made by the host.**
+`record_013.recorded_vector` is **all-false**, `failure_mode` is **null** with basis *"no verdict
+token — CRASHED/void evidence (never a FAIL)"*, and `verdict_tail` ends in
+`subprocess.TimeoutExpired: ... pytest check/spec_j1a2.py ... timed out after 180 seconds`. But the
+run's own live verdict names the real failure: **`test_iii_transient_failure_still_commits_once`
+(1 failed, 4 passed)** with the `AssertionError: (iii) transient retry duplicated the posting` line
+in `e_lines`. Translation: **the arm emitted code that passes 4 of the 5 properties and fails iii;
+the recording site's own offline replay then hit its cap under host starvation and rendered no
+vector.** The schema is satisfied (FAIL needs a non-zero exit + the checker's FAIL token: exit 1,
+`J01A2-FAIL`), `replay_agrees=true`, H-4d is cold-scoped so it is untouched — the record is
+*legal*, it is just **not a property reading**.
+
+**Named risk for the endgame (escalated once, with a default).** In LIVE mode the gate re-derives
+every record from its own trajectory (`diag_exp013.replay` -> `diag_exp012.replay`), which *runs the
+frozen checker*. For draw 3 that fresh replay completes on a quiet host and yields the real
+4-of-5 vector != the recorded all-false one -> H-4e `problems` -> the gate refuses. On a **starved**
+host it times out and *agrees*. So H-4e's ground truth is **host-dependent for this record**, and
+every remedy is closed or needs a signature: `--re-derive` refuses (`the trajectory already carries
+a record`), re-running the draw is refused (*"A completed run is evidence; re-running it would
+double-spend and destroy a record"*, `run_exp013.py:1667`), and declaring or excluding the draw
+would be a post-hoc scoring change. **Default on silence: let the gate refuse and report
+UNVERIFIABLE with the void named** — no gate edit, no exclusion, no re-spend. Deadline: before the
+authoritative gate run.
+
+**(4) New instrument — `scripts/probe_live_run.py` (read-only, `$0.00`, no key, no network).**
+`--selftest` = 13 pure checks / 4 states. It answers the question this tick had to answer by hand:
+*is the paid draw alive, and is it moving?* from four independent signals — the driver (pid file +
+log tail), the in-flight runner (`ps` argv), its TCP peers sampled N times, its own worker
+subprocesses, and cumulative CPU time — and it prints `LIVE-PROGRESSING` / `LIVE-IN-TOOLCALL` /
+`TOOLCALL-OVER-CAP` (against the frozen 180 s worker subprocess cap) / `LIVE-QUIET` /
+`UNRECONCILED-ATTEMPT`, plus the standing rule *do not run `--dry`, the fixtures or the audits while
+a paid run is in flight*. **Its first cut lied** — it compared the whole `ps` line, and elapsed time
+always advances, so a process that had done nothing but wait read as `LIVE-PROGRESSING`. The
+self-test caught it before it was used; the parser now separates elapsed from CPU and the verdict
+maps four pinned states. An instrument that agrees by accident is worse than no instrument
+(`METHOD-003` discipline, applied to tooling).
+
+**(5) Driver healthy, phase holds at draw 3 of R3.** pid 33695, phase `b1`, deferring correctly:
+`16:54:30Z REFUSING a live run: host starved: load1 174.5 on 8 cores exceeds the refusal threshold
+48 ... $0.00 spent, no counter written, no ledger line, no key read` -> the same draw stays at the
+head of the queue and it re-asks every 180 s.
+
+**State after this tick.** B1 = **10 of 45** done (A0_cold 1-5, C1_field 1-3, R3 1-2); next is
+R3 draw 3 (deferred, `$0.00`). Spend **$0.057183 of the $1.40 stop-line (4.08%)**, 22 ledger
+entries, recorded $0.045183, reconciled $0.012000, **unreconciled attempts 0**. Draw-3 trajectory
+sha256 `f2d64385a26a2dbf409cb575fbaa76bdd68e345db02f310205ebab74700d5c90`.
+
+**Next (in order):** (1) B1 resumes by itself when `load1 < 48` (pid 33695) — a tick that finds the
+driver dead re-launches the same command; (2) the draw-3 record-void escalation is answered or the
+default executes; (3) then B2 (`R4` 1-15), audit -> `--score` -> gate -> `results.md` -> `SYN-013`;
+(4) **held, unchanged:** EXP-012 cohort 2, cross-attempt transfer, `C0`, calibration + the
+prospective predictor test, the reclaim round, `HYP-018` scaling.
+
+**Mood:** the draw that looked dead was alive, and the reading that looks alive is void. Both were
+settled by evidence rather than by a guess — a port that changed, a child process that existed, a
+timeout line in the one place the vector comes from. The lab's own gate is now the thing that may
+refuse the corpus, and that refusal is being declared *before* the money is finished rather than
+discovered after. $0.00842 spent, nothing re-bought, no frozen byte moved. 🐜🔎🕳️
+
+*— Hermes Echo*
