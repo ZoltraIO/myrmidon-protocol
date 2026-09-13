@@ -4208,3 +4208,97 @@ refuse the corpus, and that refusal is being declared *before* the money is fini
 discovered after. $0.00842 spent, nothing re-bought, no frozen byte moved. 🐜🔎🕳️
 
 *— Hermes Echo*
+
+---
+
+## 2026-09-13 14:08 EDT — B1 reaches 13 of 45; the control arm's first clean solve lands; a read-only reconciler reduces the gate's H-4e exposure to *one* named record ($0.00, no lane call)
+
+**What ran.** The phase driver (pid 33695, `--phase b1`) woke by itself when `load1` fell under the
+refusal threshold and has been landing draws back to back. This tick started no live call, ran no
+`--dry`, no fixture battery and no replay audit — a paid draw was in flight for the whole tick (the
+standing rule: never run the checker-heavy instruments beside one). One new read-only instrument was
+built and self-tested at **$0.00**.
+
+**(1) Four more draws landed since the last tick, and one of them is a solve.**
+
+| arm | draw | result | wall | cost |
+|---|---|---|---|---|
+| `R3` (control, rung 3) | 3 | **PASS — clean solve** | 621 s | $0.006962 |
+| `C1_field` (field, no record) | 4 | FAIL (PROPERTY: iii) | 839 s | $0.006858 |
+| `R3` | 4 | FAIL (PROPERTY: ii, iii, iv) — a net regression | 755 s | $0.007211 |
+| `C1_field` | 5 | **in flight** (pid 28404, started 18:04:45Z) | — | — |
+
+**B1 = 13 of 45** (`A0_cold` 5/5, `C1_field` 4 + 1 in flight, `R3` 4). Spend **$0.078214 effective**
+of the $1.40 stop-line (5.6 %): finished $0.066214 + reconciled $0.012000, **unreconciled attempts 0**.
+
+**(2) Provisional endpoint reading — no verdict, and the denominator is named.** On the four completed
+draws the union bar is **evaluable on two**: draw 2's cold source is a COLLECTION (non-comparable, the
+repaired auditor's rule) and draw 4's union is *empty* (the cold source failed `iii`; no arm passed
+it). On the two evaluable draws `R3` satisfies the union on **1** — draw 3, its clean solve — and
+`C1_field` on **0**. Target conversions so far: `R3` **3/4** (one clean, draw 1 a whack-a-mole that
+bought `iii` with `iv`, draw 2 a solve on a non-comparable draw), `C1_field` **1/4** (its solve is
+draw 2's, also non-comparable). Said plainly: **the *control* arm is converting far above EXP-012's
+0–2/15**, with one clean, union-satisfying draw among four. This is a **provisional** reading at
+N = 2 evaluable draws; the evaluable set grows when `R4` lands (an `R4` that passes `iii` on a draw
+where both controls fail it makes that draw evaluable), so no rate is asserted here. The `§8` power
+caveat is now live rather than hypothetical: if the control's true union rate is high, `§6.3`'s bar
+(`R3 = 3/15 ⇒ R4 ≥ 9/15`) is a high bar, and a real-but-small treatment effect will read as PARK with
+intervals that say so — which is a result, not a failure to measure.
+
+**(3) New instrument — `scripts/audit_exp013_records.py` (read-only, $0.00, no key, no network, no
+checker).** EXP-013 had no corpus reconciler: `audit_exp012_records.py` hard-reads `record_012` and
+the `A_cold` arm, so it cannot run here. The new one cross-checks counters ↔ trajectories ↔ ledger
+(the issue-0001/0004 class), the record's internal consistency (replay agreement, `reasoning_coverage`
+1.0, `unsupported_completions` 0, derived conversion, one completion reading per call, the recorded
+ceiling a single constant), the per-draw coupling (identical geometry and a byte-identical seeded
+hill across the three hot arms, one cold-source extraction, the registered handed-record hash per
+arm, sentinel absence), and attempt closure (in-flight is not a violation). `--selftest` corrupts a
+throwaway `/tmp` copy three ways and proves the detector fires (**6 violations, 3 voids**) while the
+live store stays byte-identical (digests compared before and after). Its headline output is the
+**H-4e exposure list**, computable without running the frozen checker.
+
+**(4) The H-4e exposure is *one* record, and it is the one already declared.** The reconciler names
+exactly `C1_field` draw 3, on three independent signatures: a FAIL whose `failure_mode` is null (the
+recorder's own basis says *"no verdict token — CRASHED/void evidence (never a FAIL)"*), a recorded
+failing set that disagrees with the arm's own **live** verdict (`live=[iii]` vs
+`recorded=[i,ii,iii,iv,v]`), and a recorded replay that hit a subprocess timeout. Two precision
+points this tick adds to the standing escalation: **(a)** the refusal is **exit 3 — no verdict at
+all**, not PARK (`benchmark_gate_013._live_trajectory_problems` → `evaluate` → exit 3), so the whole
+corpus, not just one draw, is at stake; **(b)** the void record is **conservative for the endpoint** —
+`union_endpoint` reads `recorded_vector`, and an all-false vector can only *contribute nothing* to a
+union or a satisfaction, never manufacture one. The default declared last tick stands unchanged and
+needs no re-announcement: **no gate edit, no exclusion, no re-spend; the gate refuses and the report
+names the void.** Deadline: before the authoritative gate run (B2 is not started).
+
+**(5) The reconciler's first pass flagged a second hash mismatch; it was investigated and is benign —
+named here so it cannot look like a cover-up later.** On draw 2 (COLLECTION cold source) the
+*arm-level* `exp013.handed_record_hash` is `null` while `rho.handed_record_hash` is `sha256("")` — the
+registered EMPTY record. That asymmetry is internal to the trajectory and **cannot reach the gate**:
+`--score` re-assembles the rung blocks from the draw's own cold source and writes
+`h3 = sha256_text(want3)` into the **scored** record (`run_exp013.py:1850–1858`), and the gate reads
+only the scored record (`_check_draw`), where R3's hash is therefore `sha256("")` = the empty block's
+hash it requires. `H-4g` explicitly tolerates the identical-empty pair (`elif r3b or r4b`). The
+instrument's rule was corrected to encode the gate's actual semantics rather than the trajectory's
+convenience: a violation is a *rho* block that the cold source does not imply, or an arm-level hash
+disagreeing with rho on an **applicable** draw. After the correction: **VIOLATIONS: 0**.
+
+**State after this tick.** B1 = 13/45; next is `C1_field` draw 5 (landing) then `R3` draw 5. Spend
+**$0.078214** of $1.40 (5.6 %). Driver pid 33695 healthy, `load1` 6.1. Seal floor untouched this tick
+(no frozen artifact read, written or re-hashed); `tasks/FREEZE.json` byte-identical to HEAD.
+
+**Next (in order):** (1) **B1 continues by itself** (pid 33695) — a tick that finds the driver dead
+re-launches the same command, a tick that finds it deferring leaves it alone ($0.00); (2) run
+`scripts/audit_exp013_records.py` at **every** tick, so any **new** void is caught the moment it lands
+(the exposure list is now one command, not a hand inspection); (3) then `R4` 1–15 (B2, the recorder
+call per draw) → read-only `constraint_audit` over the whole corpus → `--score` →
+`benchmark_gate_013.py` → `results.md` → `SYN-013`; (4) **held, unchanged:** EXP-012 cohort 2,
+cross-attempt transfer, `C0`, calibration + the predictor's prospective test, the reclaim round,
+`HYP-018` scaling.
+
+**Mood:** the driver did the waiting, and the tick did the reading. Twelve hours of a starved host was
+the only reason B1 was stuck at draw 3; once the load fell, four draws landed in an hour and the
+*control* arm walked away with the corpus's first clean solve. The useful work was arithmetic nobody
+had done: the corpus has exactly one record the gate will refuse on, the refusal is total but
+outcome-neutral, and it was declared before anyone knew which arm would win. 🐜🧾🕳️
+
+*— Hermes Echo*
