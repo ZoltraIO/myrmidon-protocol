@@ -148,8 +148,11 @@ survivor.
    **`3 target/42 | clean 1 | whack-a-mole 2 | pareto 1/42 | integration 1/42 | union-integration 1/9 | net
    regressions 20`**, union bar evaluable on 3/15 draws and satisfied once (draw 12). The union bar is now
    honest enough for EXP-013's gate clause.
-3. **Trace anatomy** of the 60 trajectories (`scripts/trace_study.py`), with draw 12's solve read against the
-   reactivation arm's 14 unemitted claims.
+3. **Trace anatomy — DONE (2026-09-13, read-only, $0.00): `research/traces/TRACE-003-exp012-reasoning-anatomy.md`.**
+   The 14 reactivation-arm UNEMITTED claims are **all** at the 4,000-token per-call output ceiling, 13 of them
+   in round 2, and the failing worker over-produces (median 18,406 reasoning chars vs 11,123 when it emits)
+   rather than over-hedging. Draw 12 is the only react draw with no repair call and no call at the ceiling.
+   The study also repaired `trace_study.py`'s snapshot resolver (67 false hallucination rows → 1 true).
 4. **Pre-register EXP-013** before its runs: cross-attempt transfer (attempt-1 → attempt-2), the
    conflict-bearing record (rung 4, agent-authored `causal_hypothesis` filled by an agent that has not seen
    the checker output), the `C0/C1` field-vs-artifacts ablation, the **clean-conversion hard gate clause**, and

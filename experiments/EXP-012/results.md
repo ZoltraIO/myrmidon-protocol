@@ -263,9 +263,17 @@ clean win was an outright solve on the reactivating arm.*
    **`3 target / 42 | clean 1 | whack-a-mole 2 | pareto 1/42 | integration 1/42 | union-integration 1/9 |
    net regressions 20`**; union bar evaluable on 3/15 draws, satisfied on 1 (draw 12). The union bar is now
    honest enough to be adopted as an EXP-013 gate clause.
-3. **Trace anatomy** of the exp-012 trajectories (`scripts/trace_study.py` — does not exist yet; the
-   predictor itself is frozen and was scored over all 60 at commit `ea39d4b`), including draw 12's solve
-   read against the reactivation arm's 14 unemitted claims. Next tick's build.
+3. **Trace anatomy — DONE this tick (read-only, $0.00).** `scripts/trace_study.py` now covers EXP-012 (260
+   calls / 105 trajectories; 165 calls / 60 trajectories for EXP-012 alone) → `research/traces/TRACE-003-exp012-reasoning-anatomy.md`.
+   **Headline:** all **15** UNEMITTED claims in the experiment sit at `completion_tokens == 4000` exactly (the
+   worker path's inherited per-call ceiling, `run_exp008.call_model`; the solo path asks 6000 but records no
+   per-call completion tokens) — 60,000 tokens and $0.018602 emitted nothing. The failing worker writes **65 %
+   more reasoning** (median 18,406 vs 11,123 chars) and hedges *less* (1.52 vs 3.51): over-production, not
+   self-doubt. 13 of the 14 react claims are round 2; the harness grants **one** repair and it recovers 19 of
+   33. Draw 12 (the only exit-0) is the only react draw with **zero repairs and no call at the ceiling** — the
+   solve is a no-truncation event. The same tick repaired `trace_study.py`'s snapshot resolver, which had been
+   reporting 67 EXP-012 calls as importing a non-existent module `app` when `app/` *is* the task's package
+   (68 flagged → 1 true, EXP-010's `celery`); the frozen predictor is untouched (`frozen spec matches`).
 4. **Second cohort (draws 16–30) — decision: HOLD (not started), and it stays held by default.** At PARK its
    job is interval-narrowing only: with 1/15 on the treatment arm, 15 more draws cannot reach the 0.30 bar
    (that would need 9/30) and cannot clear p<0.05, so it cannot move the verdict — it buys precision at

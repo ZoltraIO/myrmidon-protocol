@@ -105,9 +105,21 @@ def snapshot_modules(task_dir: Path) -> set[str]:
     each and union the result. Missing dir -> empty set (no hallucination claim
     is made for that task)."""
     mods: set[str] = set()
-    roots = [task_dir / "attempt-1" / "snapshot", task_dir / "attempt-1", task_dir]
-    nested = sorted(task_dir.glob("attempt-1/*")) if task_dir.is_dir() else []
-    roots += [d for d in nested if d.is_dir()]
+    # A task snapshot lives at the task root, or under `attempt-N/` (sometimes
+    # `attempt-N/snapshot/`). Scanning only `attempt-1` missed the package dir of
+    # a task that exists *only* as `attempt-2`: EXP-012's `app/` was absent from
+    # the module set, so every `from app.… import` was reported as a hallucinated
+    # module (68 calls, found 2026-09-13). Fixed by scanning every attempt-* tree.
+    roots: list[Path] = [task_dir]
+    if task_dir.is_dir():
+        for att in sorted(task_dir.glob("attempt-*")):
+            if not att.is_dir():
+                continue
+            roots.append(att)
+            snap = att / "snapshot"
+            if snap.is_dir():
+                roots.append(snap)
+            roots += [d for d in sorted(att.glob("*")) if d.is_dir()]
     for root in roots:
         if not root.is_dir():
             continue
