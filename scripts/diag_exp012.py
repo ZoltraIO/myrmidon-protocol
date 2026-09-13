@@ -343,11 +343,32 @@ def selftest():
 
 def main():
     args = sys.argv[1:]
+    if "-h" in args or "--help" in args:
+        print(__doc__.strip())
+        return 0
     if "--selftest" in args:
+        if len(args) != 1:
+            print(f"--selftest takes no further arguments (got {args[1:]})")
+            return 2
         return selftest()
     corpus = "EXP-012"
-    if "--corpus" in args:
-        corpus = args[args.index("--corpus") + 1]
+    rest = list(args)
+    if "--corpus" in rest:
+        i = rest.index("--corpus")
+        if i + 1 >= len(rest):
+            print("--corpus needs a corpus name (known: EXP-011, EXP-012)")
+            return 2
+        corpus = rest[i + 1]
+        del rest[i:i + 2]
+    # 2026-09-13: an unrecognised argument used to fall through to the default corpus and
+    # silently replay all 58 trajectories ("--help" launched the whole corpus). Refuse instead:
+    # a replay the operator did not ask for must not run, least of all beside a paid draw.
+    if rest:
+        print(f"unrecognised argument(s) {rest} — nothing was replayed. Usage:\n"
+              "  python3 scripts/diag_exp012.py --selftest           # EXP-011's 11, 11/11 expected\n"
+              "  python3 scripts/diag_exp012.py --corpus EXP-011     # same replay, table only\n"
+              "  python3 scripts/diag_exp012.py --corpus EXP-012     # EXP-012's own corpus")
+        return 2
     if corpus not in CORPORA:
         print(f"unknown corpus {corpus!r} (known: {sorted(CORPORA)})")
         return 2

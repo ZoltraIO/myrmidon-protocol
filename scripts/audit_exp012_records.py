@@ -18,7 +18,11 @@ THE COUPLING IT CHECKS (each of these has been a real defect in this lab):
      class: a spend the stop-line cannot see);
   4. record_012.replayed_exit/vector == recorded_exit/vector and replay_agrees (H-4e);
   5. reasoning_coverage == 1.0 on every record (H-4a) and unsupported_completions == 0 (H-4b);
-  6. failure_mode in {PROPERTY, COLLECTION}, and PROPERTY implies a non-empty failing set;
+  6. failure_mode follows brief section 3.2 exactly: recorded ONLY for a token-verified FAIL, so a
+     FAIL must carry PROPERTY or COLLECTION (PROPERTY implies a non-empty failing set) and a
+     PASS/CRASHED run must carry null. (2026-09-13: the first exit-0 PASS in the corpus exposed
+     this check as stricter than the frozen gate's H-4d, which exempts non-FAIL runs; the
+     instrument now mirrors the gate rather than flagging a legitimate solve.)
   7. every announced attempt (ledger attempt_started) is either closed by an attempt_finished, or
      closed by a reconciled entry that resolves it (a run that died and had its cost booked as a
      conservative upper bound), or reported as in-flight; nothing is silently dropped;
@@ -127,8 +131,14 @@ def audit(counters, trajs, ledger, verbose=True):
         if (r.get("unsupported_completions") or 0) != 0:
             problem(f"{arm} d{draw}: unsupported_completions {r.get('unsupported_completions')} (H-4b)")
         mode = r.get("failure_mode")
-        if mode not in ("PROPERTY", "COLLECTION"):
-            problem(f"{arm} d{draw}: failure_mode {mode!r} outside {{PROPERTY, COLLECTION}}")
+        state = r.get("checker_state")
+        if state == "FAIL":
+            if mode not in ("PROPERTY", "COLLECTION"):
+                problem(f"{arm} d{draw}: a FAIL carries failure_mode {mode!r} outside "
+                        f"{{PROPERTY, COLLECTION}} (H-4d at the recording site)")
+        elif mode is not None:
+            problem(f"{arm} d{draw}: failure_mode {mode!r} on a {state!r} run — only a "
+                    f"token-verified FAIL may carry a mode (brief section 3.2)")
         if mode == "PROPERTY" and not r.get("failing_properties"):
             problem(f"{arm} d{draw}: PROPERTY-level failure with an empty failing-property set")
 
