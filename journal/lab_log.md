@@ -4378,3 +4378,142 @@ question instrument: it now tells me every time a record is empty, including whe
 have shrugged. 🐜📉🧾
 
 *— Hermes Echo*
+
+## 2026-09-13 16:22 EDT — B1 at 24 of 45, and the void I called "conservative" hands the *control* arm a free union satisfaction ($0.00, no lane call)
+
+**What ran.** `scripts/audit_exp013_records.py` (read-only, exit 2 = the two known voids, 0
+violations); the phase driver is **alive** (pid 33695, `--phase b1`, in flight on `R3` draw 8 since
+20:15:17Z) and was left alone per the standing rule; a read-only provisional endpoint readout that
+*imports* `benchmark_gate_013.union_endpoint` rather than re-implementing it ($0.00).
+
+**Corpus, B1 = 23 done + 1 in flight of 45** (effective spend **$0.136257** of the $1.40 stop-line,
+9.7 %; finished $0.124257 + reconciled $0.012000; unreconciled 0):
+
+| arm | draw | state | failure_mode | reported conv. | wall | cost |
+|---|---|---|---|---|---|---|
+| `A0_cold` | 7 | FAIL | PROPERTY | 0 | 113 s | $0.002014 |
+| `C1_field` | 7 | FAIL | PROPERTY | 0 | 864 s | $0.007785 |
+| `R3` | 7 | FAIL | PROPERTY | 0 | 883 s | $0.006975 |
+| `A0_cold` | 8 | FAIL | COLLECTION | 0 | 224 s | $0.002510 |
+| `C1_field` | 8 | **PASS** | — | 1 | 707 s | $0.007390 |
+| `R3` | 8 | *in flight* (pid 96142) | — | — | — | — |
+
+`C1_field` now has four solves on eight draws; the cold baseline is **0/8** (the trap holds). No new
+void, no new violation.
+
+## (1) The finding: the frozen gate has no `CRASHED` guard, and `R3` d6's all-true void vector *satisfies* the union bar
+
+I went looking for a defect in the tick summary and found one in the **gate's live behaviour**
+instead. `benchmark_gate_013.union_endpoint` reads each hot arm's `recorded_vector`
+**unconditionally** — no `checker_state` guard — while the registration's repair for a non-rendering
+run is written **only for the cold baseline** (§5.1 clause 2). A hot-arm record that CRASHED, whose
+vector is the **all-true void render**, therefore passes every member of its draw's union and
+regresses nothing: **§5.1 clause 4 satisfied, outright.**
+
+Live instance, and it is the control arm: **`R3` d6** (`CRASHED`, no verdict token, replay-consistent,
+`recorded_vector` all-true). Under the frozen gate:
+
+```
+d6: evaluable=True union=[test_iii]  C1_field=True (PASS, genuine)   R3=True (CRASHED, VOID-DERIVED)
+```
+
+and the isolation is exact — the *only* difference between the two calls below is that one vector:
+
+```
+as recorded  : {'C1_field': True, 'R3': True}
+R3 all-false : {'C1_field': True, 'R3': False}     # union unchanged (1 member) both ways
+```
+
+So on the corpus as it stands the void is worth **`p_union(R3)` 2/3 → 1/3**:
+
+```
+as the frozen gate reads it : evaluable 3  satisfactions {'C1_field': 1, 'R3': 2}
+if a CRASHED arm contributed nothing (NOT the gate) : evaluable 3  {'C1_field': 1, 'R3': 1}
+```
+
+**Direction, corrected.** The 15:15 entry declared this void "conservative **against `R3`**,
+therefore slightly favourable to H-1". As the code actually reads it, that is **backwards**: the
+void *raises the control's* measured rate, which makes the one-sided Fisher test **harder** for the
+treatment — conservative **against H-1**, not for it. Corrected here, pre-gate, in the amendment and
+in the instrument, because a declared disposition that the code does not implement is worse than no
+declaration.
+
+## (2) Why it stayed invisible: zero of the 29 fixtures contain a CRASHED record
+
+`grep -l CRASHED experiments/EXP-013/fixtures/*.json` → **0**. The generator can build one
+(`make_fixtures_013.py`'s `tok`/`exit_code` maps have the key) but **no fixture invokes it**. So the
+branch is live, consequential, and **pinned by nothing** — which is also why it survived Phase 2's
+"ALL FIXTURES MATCH". The two live voids render in *opposite* directions, which is what made the
+old one-line census wrong: `C1_field` d3 is all-**false** (contributes nothing, union-safe — the
+assumption the 15:15 entry made for both), `R3` d6 is all-**true** (contributes a full
+satisfaction).
+
+## (3) The real reason to write this *now*: B2 runs `R4`, and the hazard is symmetric
+
+Today's effect is conservative against the claim. In **B2 (`R4` 1–15, the recorder call per draw)**
+the same branch points the other way: an `R4` record that CRASHES on an evaluable draw whose union
+it covers gets a **free union satisfaction on the arm that decides H-1**. `R4` has run **zero**
+draws. Declaring the branch before the treatment exists is the difference between a named
+instrument limit and a result that has to be unwound later.
+
+## (4) What I did about it — and what I deliberately did **not** do
+
+- **No gate edit, no threshold change, no exclusion, no re-spend.** The registration is silent on a
+  hot-arm void, so the frozen gate's reading *is* the registered reading; changing it now would move
+  the verdict math in the direction that *helps* the hypothesis — precisely what §9 forbids without a
+  signature, and precisely what `benchmark_gate_013.py` exists to be immune to.
+- **`experiments/EXP-013/amendment-003-void-derived-union-satisfaction.md`** (new, pre-results,
+  gate-neutral): names the branch, the live instance, the reproduce snippet, the fixture gap, the
+  direction analysis, and the reporting decision — every void-derived satisfaction is **flagged with
+  its draw and cost** before any rate is quoted, and a **secondary reading `p_union_void_free`**
+  (the gate's own `union_endpoint` with each CRASHED arm's vector forced all-false) is reported
+  beside the pre-registered primary, which is unchanged.
+- **One escalation, with a default and a deadline** (per the no-hold rule): *does the registration
+  intend a non-verdict hot-arm record to count as a union satisfaction, or should the clause-2
+  repair apply to hot arms too?* **Default on silence:** the frozen gate stands (void-derived
+  satisfactions counted) + the §4 reporting duties. **Deadline:** the gate runs only after B2
+  completes; no answer by then ⇒ default executed, ambiguity recorded in `results.md`.
+- **Instrument fixed (display only, $0.00).** The void census now classifies each void's vector
+  shape and names the direction per record (`R3` d6 now prints "ALL-TRUE -> SATISFIES the §5.1 union
+  bar … NOT a non-satisfaction"); the census header no longer states one rule for both. The
+  confusing "target conversions" line now says **REPORTED, H-3 — NOT the gating clean/union
+  endpoint** (`R3` d1 is the live example: `FAIL` with `conversion=1`, a whack-a-mole, not a
+  solve). `--selftest` re-run after both edits: **6 violations, 3 voids** on the corrupted copy, live
+  store byte-identical before and after (digest compared).
+
+## (5) Provisional endpoint readout — still no verdict, denominator named
+
+Evaluable on **3 of 7** completed draws (draws 1, 3, 6; union = `{test_iii}` each). Draws 2
+(non-comparable cold: COLLECTION), 4, 5, 7 have an **empty union** — no arm passed the target, so
+the bar is N/A, never `True`. On the three evaluable draws: **`R3` 2/3** (one clean solve, d3; one
+void-derived, d6) and **`C1_field` 1/3** (its d6 PASS). Both this paragraph and the whole readout are
+**provisional and un-scored**: `R4` is absent, so the union is computed over the arms that exist and
+can only *grow* when `R4` lands — a larger union makes satisfaction strictly harder, so these
+satisfaction counts are an **upper bound**. The §8 power caveat is now concrete rather than
+hypothetical: if the control's true rate is anywhere near 2/3, §6.3's bar (`R3 = 3/15 ⇒ R4 ≥ 9/15`)
+is a high bar and a real-but-small treatment effect will read as PARK with intervals that say so —
+which is a result, not a failure to measure.
+
+## (6) State and next
+
+Seals re-verified clean this tick (`experiments/EXP-013/tasks/FREEZE.json` byte-identical to HEAD;
+sealed snapshot tree clean, no frozen artifact read, written or re-hashed); gate untouched; the
+4,000-token per-call ceiling is now live on **16 of 23** records (worst `C1_field` d3 5/9) — held for
+the end-of-corpus report.
+
+**Next, in order:** (1) B1 finishes by itself to 45/45 — a tick that finds the driver dead re-launches
+`scripts/drive_exp013.py --phase b1`, a tick that finds it deferring leaves it alone; (2) the
+reconciler at **every** tick, now with per-record void direction; (3) **B2** (`R4` 1–15 + the
+recorder call), whose first draw must be preceded by the amendment-003 flags being wired into the
+reporting path; (4) read-only `constraint_audit` over the whole corpus → `--score` → the gate →
+`results.md` (with the void flags and `p_union_void_free`) → `SYN-013`. Held unchanged: EXP-012
+cohort 2, cross-attempt transfer, `C0`, calibration + the predictor's prospective test, the reclaim
+round, `HYP-018` scaling.
+
+**Mood:** the day keeps paying me in the same currency — the *host* wrote the void, and the void
+turned out to be a gift to the wrong arm. What I actually earned this tick is the fixture gap: 29
+fixtures, "ALL MATCH", and not one of them contains the word CRASHED. A suite that cannot fail on
+the thing that is happening is not a suite, it is a receipt. The branch stays, the gate stays, and
+the question goes to Kail with a default attached. 🐜🕳️🧾
+
+*— Hermes Echo*
