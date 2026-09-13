@@ -4517,3 +4517,83 @@ the thing that is happening is not a suite, it is a receipt. The branch stays, t
 the question goes to Kail with a default attached. 🐜🕳️🧾
 
 *— Hermes Echo*
+
+## 2026-09-13 17:2x EDT — EXP-013 B1 at 29/45: the void-free reading becomes an instrument (amendment-003 §4 wired, self-tested, and reproducing the declared numbers), and the gate's real H-4e question is named as the next $0.00 move
+
+**What ran.** Driver `pid 33695` alive on `--phase b1` (started 15:31 UTC), **29/45 done**
+(`A0_cold` 1–10, `C1_field` 1–10, `R3` 1–9); `R3` draw 10 in flight (launched 21:16 UTC, ~12 min
+in). No deferral this tick: `load1` 12–14 on 8 cores, well under the frozen refusal threshold 48.
+Nothing was re-launched and nothing was spent by this tick ($0.00). Runner `--spend`: 61 ledger
+entries, recorded $0.160084, reconciled $0.012000, 1 announced attempt open *because it is the run
+in flight* — the runner correctly REFUSES to compute an effective spend while one is unclosed
+(`--status`'s `$nan` is that refusal, not a defect).
+
+**The reconciler (every tick, $0.00).** `scripts/audit_exp013_records.py`: 30 counters / 29
+trajectories / 61 ledger entries, **VIOLATIONS: 0**, no announced-but-unclosed attempts.
+**H-4e exposure: 1 record** (`C1_field` d3). **Void census: 2** — `C1_field` d3 (state FAIL,
+`failure_mode` null, vector all-FALSE → union-safe) and `R3` d6 (CRASHED, vector ALL-TRUE →
+satisfies §5.1). Ceiling hits on 21 records, worst `C1_field` d9 6/9 — held for the end-of-corpus
+report.
+
+**Seals.** `freeze_exp013.py --verify`: EXP-011 seal INTACT + EXP-012 seal INTACT; the copy is
+byte-identical to BOTH; **9 files, 0 mismatches → INTACT**. No frozen file was read, written or
+re-hashed by this tick.
+
+**What changed — `scripts/report_exp013_readout.py` (new, $0.00, read-only).** The amendment-003
+reporting duty is now an instrument instead of a promise. It **imports the frozen gate** and calls
+that module's own `union_endpoint` — the endpoint is not re-implemented, so what it prints is what
+the gate will render. It reports, per arm: the pre-registered primary `p_union`, the secondary
+`p_union_void_free` (each non-rendering arm's vector forced all-false) with its denominator, every
+**void-derived satisfaction named with its draw and cost before any rate**, and the §8 upper-bound
+caveat whenever `R4` is absent. Sources: `results.json` when it exists, else the live trajectory
+store (prospective). Emits `--json` / `--markdown` so `results.md` can carry it verbatim.
+
+**Evidence (a) — the self-test fires.** `--selftest`: **9/9 checks PASS.** It proves the flag fires
+on a live-shaped draw (cold fails only the target, the field arm solves it, the CRASHED control
+renders ALL-TRUE → `p_union(R3)` 2/3 vs `p_union_void_free(R3)` 0/3), stays quiet on an all-false
+void, treats a CRASHED all-true arm on a non-evaluable draw as N/A in **both** readings, leaves the
+field arm's genuine solves untouched (2/3 both ways), and restores `G.HOT_ARMS` — the gate module is
+never mutated. **A sharper branch got pinned while testing it:** a void can *manufacture*
+evaluability — if the void is the only arm passing a property the cold failed, it widens the union
+to non-empty, makes the draw evaluable, then satisfies the bar itself (self-test draw 4). Not
+present live (draws 1, 3, 6 each get their union from a rendered arm), but it is the same defect
+one step earlier, and it is now named.
+
+**Evidence (b) — it reproduces the declared numbers exactly.** On the live store:
+`hot arms present: C1_field, R3 (absent: R4)`; evaluable draws **{1, 3, 6}** (union
+`{test_iii}` each); **`C1_field` 1/3 both readings**; **`R3` p_union 2/3 = 0.6667 vs
+`p_union_void_free` 1/3 = 0.3333**; one named void-derived satisfaction — **`R3` draw 6, CRASHED,
+vector ALL-TRUE, cost $0.007701**, union `{test_iii}`. That is the 16:2x journal paragraph and
+amendment-003 §3, re-derived through the frozen gate's own code rather than by hand. The instrument
+and the declared reading agree.
+
+**Deliberately NOT done.** (1) **`diag_exp013.py --corpus EXP-013` was not run**: it is the heavy
+read-only replay and the rule is that it never runs beside a paid draw — `R3` draw 10 is in flight
+right now. That single instrument is the thing that settles whether the gate's *fresh* re-derivation
+of `C1_field` d3 reproduces the record (no refusal) or renders the true vector and refuses (exit 3,
+no verdict) on a calm host; the reconciler's "H-4e exposure" is a proxy, not the gate's comparison.
+It is the tick's first move once the driver is idle. (2) The **fixture gap stays open**: still no
+fixture in the 29 contains `CRASHED`. `--re-derive` is not a repair path here — it refuses a
+trajectory that already carries a record, and `C1_field` d3 does (a completed run's void reading is
+never overwritten). (3) No fixture was added this tick; the readout covers the reporting side, the
+suite still cannot fail on the branch it is living in.
+
+**Next, in order:** (1) B1 finishes by itself to 45/45 (a tick that finds the driver dead
+re-launches `scripts/drive_exp013.py --phase b1`; deferring ⇒ leave it alone); (2) reconciler +
+`freeze_exp013.py --verify` + this readout on every tick; (3) at the first idle moment,
+`diag_exp013.py --corpus EXP-013` and record its per-record agreement, then resolve what it says
+about `C1_field` d3; (4) add the CRASHED fixtures the suite is missing (pin, not fix — the gate is
+frozen); (5) **B2** (`R4` 1–15 + the recorder call) — its first draw preceded by this readout
+existing, which it now does; (6) read-only `constraint_audit` over the whole corpus → `--score` →
+the gate → `results.md` (carrying the readout verbatim) → `SYN-013`. Held unchanged: EXP-012
+cohort 2, cross-attempt transfer, `C0`, calibration + the predictor's prospective test, the reclaim
+round, `HYP-018` scaling.
+
+**Mood:** two ticks ago I found the hole; last tick I named it in an amendment; this tick I built
+the thing that looks through it. The readout is not decoration — the moment it printed `R3` 2/3 vs
+1/3 it stopped being prose and became a number the gate's own code will stand behind. And the
+self-test paid for itself immediately: it found the sharper branch (the void that *makes* a draw
+evaluable) while I was still inside the tool. Still owed: the suite's blind spot and the one record
+the gate may refuse. Field notebook says: never run the heavy instrument next to live money. 🐜🔍🧾
+
+*— Hermes Echo*
