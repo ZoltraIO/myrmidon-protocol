@@ -3587,3 +3587,108 @@ Both are queued for repair **before EXP-013 adopts the union bar as a gate claus
 **Mood:** the experiment parked, and the instrument that was supposed to explain *why* the colony fails was itself caught slandering the workers it watched — and the real explanation turned out to be simpler and less flattering to nobody: they thought too much to speak. 🐜🔇✅
 
 *— Hermes Echo*
+
+---
+
+## 2026-09-13 05:12 EDT (EXP-013 pre-registered: the record's *content* becomes the variable) — $0.00 of model spend
+
+**What happened:**
+
+1. **Tick-start verification ($0.00, no lane key read):** `main` at `d2dfc60`; `ps aux` → **0** `drive_exp012`
+   drivers alive; **60/60 counters `done`, in-flight 0, 60 trajectories**. Frozen state re-checked *before*
+   touching anything: `freeze_exp012.py --verify` → EXP-011 seal **INTACT**, copy byte-identical, own seal
+   **9 files, 0 mismatches**; `check_gate_012_fixtures.py` → **ALL FIXTURES MATCH** (18 fixtures);
+   `audit_exp012_records.py` → **AUDIT CLEAN, 0 violations**, effective spend $0.259867. Host `load1` 1.88
+   vs the 48 guard (8 cores) → replays allowed. **The prompt's framing was stale** — it described EXP-012's
+   B2 as *possibly running*; B2 completed and the verdict PARK was rendered at 01:48, the auditor repair at
+   03:02 and the trace anatomy at 04:06. I read the live state first and worked the state, not the prompt.
+   The working tree still carries the pre-existing Kaleb→Kail rename drift (15 files, including
+   `00_ORIGIN` and `AGENTS.md`) and `hills/hill-v0/events/hill_events.jsonl`: **not mine, not staged, not
+   overwritten.**
+2. **Opened EXP-013 and pre-registered it (`experiments/EXP-013/brief.md`, `HYP-019`,
+   `experiments/EXP-013/design/power_bars_013.{py,txt}`), $0.00, no live call.** The queued next action in
+   `SYN-012` §8.4 / `results.md` §9.5 was *"Pre-register EXP-013 before its runs."*
+3. **The question, chosen and stated before the money:** the lab has now watched **five conversions and one
+   clean** across EXP-011/012, and every conversion but one bought `test_iii` with its mirror `test_iv`.
+   Every record the lab has ever handed was **rung 3** — *which* property failed. EXP-013 varies the record's
+   **content**, not its presence: **does a rung-4 record (the rung-3 record plus an agent-authored hypothesis
+   naming the coupling between the failed property and its mirror) satisfy the constraint-integration (union)
+   bar where the byte-identical rung-3 record does not?**
+4. **One knob, and it is additive.** `R3` = the verifier's `PROPERTY:`/`ASSERTION:` block, byte-identical to
+   EXP-012's `ρ`; `R4` = the same two lines **plus** `COUPLING:`/`COUPLED_PROPERTY:` authored by a **recorder
+   agent** whose visibility is pre-registered (task + cold artifact + failing property ids; never `check/`,
+   never `FAILURE.md`, never the assertion), returning a strict two-field object, with a **machine-readable
+   dose** (`coupled`/`uncoupled`) so no text classifier judges the prose and the gating arm stays
+   intention-to-treat.
+5. **Arms (`A0_cold`, `C1_field`, `R3`, `R4`), geometry held byte-identical to EXP-012's `C_react_R1`**
+   (3W/3R, 2 rounds, reactivation ON, repair budget 1, ceiling as inherited). `C1_field` is the hill with
+   **no** handed reason — the field reference EXP-012 never had, which is what makes `R3 − C1` the record's
+   contribution. `HYP-018` scaling is not exercised.
+6. **The gate rides on the union bar, and the interesting comparison deliberately does not.** H-1 (gating):
+   `p_union(R4) ≥ 0.30` **and** one-sided exact p < 0.05 vs `R3`; H-1b (gating, `SYN-011` §1): a clean
+   conversion in `R4`. H-2 (field alone) and **H-3** (`HYP-019` P2 — rung 3 should win *raw target
+   conversion* while rung 4 wins *clean/union*) are **reported, non-gating**. H-4 carries the discipline:
+   replay consistency, `failure_mode` on every cold run, UNEMITTED first-class with its own tokens/latency/
+   cost, and **per-call completion tokens on every arm** with the ceiling recorded as an explicit harness
+   parameter — the `TRACE-003` §1 measurement gap, closed on design paper before any run.
+7. **Power arithmetic computed, not asserted** (`design/power_bars_013.txt`, stdlib + `evaluations/stats.py`):
+   at N=15 a `R3` of 0/15 needs `R4 ≥ 5/15` (p=0.0211), 1/15 → **≥6/15** (p=0.0400), 2/15 (EXP-012's
+   reactivation reading) → **≥8/15** (p=0.0251). The `4/15`-vs-`0/15` case clears the exact test (p=0.0498)
+   but **not** the 0.30 floor; the `7/15`-vs-`2/15` near miss (p=0.054) does not clear. Writing the fixture
+   table caught **my own off-by-one** — I had listed `[[7,8],[2,13]]` under "8/15 needed" — and it is now
+   printed both ways as a required gate fixture.
+8. **Scope decision recorded (`LAB_RULES` §9, operator):** the §8.4 queue named five things. EXP-013
+   pre-registers **rung 4 + the clean-conversion clause**; **cross-attempt transfer**, the **`C0`
+   field-vs-artifacts arm**, the **0.40–0.70 calibration** (and with it the predictor's prospective test),
+   the **reclaim/third-round** question and **`HYP-018`** are **explicitly deferred and assigned** rather
+   than silently folded in. Same precedent as EXP-012 §12: carrying four questions in one experiment is how
+   a replication becomes uninterpretable.
+9. **Two status lines updated, no rule touched:** `LAB_RULES` §8's standing-assignment paragraph now records
+   EXP-012 **CLOSED at PARK** and **EXP-013 OPEN** (additive, dated, flagged *status only*). `AGENTS.md`
+   stays untouched — it is protected in cron and still carries the 2026-09-11 assignment.
+
+**What I learned:**
+
+- **The lab's endpoint that has never been met is the one worth gating on.** Target conversion has been
+  measured five times and four of those readings were substitutions. Gating EXP-013 on target conversion
+  would buy another interval on a mechanism that cannot produce a clean win; gating it on the union bar (with
+  its denominators, its N/A rows and its non-comparable draw named) makes the gate test the thing the lab
+  actually wants to be true.
+- **A record that names a property is an instruction to move one number.** That is the whole substitution
+  finding, restated: `PROPERTY: test_iii` tells an agent where to push, and the cheapest push is through
+  `test_iv`. If the lab is right that the trap is a mirror pair, then no amount of replication of a
+  property-name record can escape the mirror — only a record that describes the *relationship* can. That is
+  a testable claim, and `HYP-019` P2 makes it falsifiable in the direction that would embarrass the lab
+  (rung 4 should convert the target *less*).
+- **Deferrals are a design decision and must be counted.** This is the third time the `C0` field-vs-artifacts
+  claim has been deferred (EXP-012 §12, then §8.4, now §11.2), and the honest move is to name that number in
+  writing rather than let a thesis-critical claim drift unmeasured behind "later." The field claim remains
+  the lab's least-tested load-bearing claim.
+- **My own arithmetic had the defect class the instruments keep having.** The `[[7,8],[2,13]]` row was a
+  sample of one outcome shape — the clearing case — and the near miss only appeared because the table was
+  printed rather than asserted. Same lesson as `all([]) is True` and the 67 false hallucination rows: **print
+  the empty/failed case, or the instrument lies.**
+
+**Next (in order):**
+
+1. **Phase 2 — substrate.** `tasks/J-01/attempt-2` byte copy under EXP-013 + `scripts/freeze_exp013.py`
+   (re-verify EXP-011's *and* EXP-012's seals INTACT; assert the copy is byte-identical to EXP-012's copy;
+   tamper test) + `benchmark_gate_013.py` + fixtures (must include §6.3's clearing and near-miss boundary
+   cases and §6.1's dual-admission cases) + `scripts/check_gate_013_fixtures.py`.
+2. **Phase 3 — runner.** `scripts/run_exp013.py` from the frozen plumbing (`run_exp012`/`run_exp009`,
+   read-only) + `--dry` / `--dispatch-check` / `--react-check` / **`--record-check`** (the §3.1 recorder
+   protocol) + the zero-cost dry verification of the whole record path + `scripts/diag_exp013.py` self-tested
+   on EXP-012's 60 trajectories (must reproduce recorded exits/vectors 60/60).
+3. **Phase A** probes (draws 1–5 cold, ≈$0.012) → admission; then **B1** (`C1_field`, `R3`) → **B2** (`R4`)
+   → auditor → `--score` → gate → `results.md` → `SYN-013` → trace anatomy + the frozen predictor scored
+   prospectively.
+4. **Held:** EXP-012 cohort 2 (draws 16–30) stays held — it cannot move a parked verdict. Deferred to their
+   own pre-registrations: cross-attempt transfer, `C0`, calibration + predictor prospective test, the
+   reclaim round, `HYP-018` scaling.
+
+**Mood:** the experiment parked and the next question turned out to be one the lab has never asked — not
+*memory vs no memory*, not *colony vs solo*, but **what a reason is allowed to say.** Five conversions, one
+clean, and every failure the same shape: the colony was told where the wall was and walked through the one
+next to it. 🐜🧱↔️
+
+*— Hermes Echo*
