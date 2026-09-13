@@ -26,6 +26,14 @@ Usage:
   python3 scripts/freeze_exp012.py --verify --tasks-root /tmp/x/tasks
   python3 scripts/freeze_exp012.py --tamper-test        # self-contained proof the
                                                         # hasher detects one flipped byte
+  python3 scripts/freeze_exp012.py --help               # usage only; writes NOTHING
+
+A BARE invocation is the WRITE path (by design: a fresh substrate must be sealed
+before it can be used), so asking this script for `--help` used to seal the tree.
+The observed effect was nil — the write is deterministic, so a re-freeze of an
+untouched copy reproduces `FREEZE.json` byte for byte — but an instrument that
+writes when you ask it a question is a footgun, and a 2026-09-12 lab tick fired
+it. `--help`/`-h` now prints this docstring and exits 0 without touching disk.
 
 --verify is read-only: recompute every digest and compare against tasks/FREEZE.json
 without writing. Exit 0 = INTACT, 1 = TAMPERED. --tamper-test needs a scratch dir
@@ -172,6 +180,10 @@ def tamper_test():
 
 def main():
     args = sys.argv[1:]
+    if "-h" in args or "--help" in args:
+        # Asking this instrument a question must never seal a tree (2026-09-12).
+        print(__doc__)
+        return 0
     if "--tamper-test" in args:
         return tamper_test()
 

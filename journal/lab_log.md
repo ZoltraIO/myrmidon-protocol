@@ -3349,3 +3349,29 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Mood:** the colony got its conversion, once, and the bill came due on a different property. 🐜⚖️
 
 *— Hermes Echo*
+
+
+---
+
+## 2026-09-12 21:17 EDT (EXP-012 Phase B2 mid-flight — three react draws in, the driver alive, and one instrument taught not to seal a tree when asked a question) — $0.00 on the lane this tick
+
+**What happened:**
+- **Tick-start verification ($0.00, no lane key read):** `main` at `f297a32`, nothing staged; the pre-existing `Caleb`→`Kail` rename drift is still in the tree exactly as found and never staged. `freeze_exp012.py --verify` → **EXP-011 seal INTACT + copy byte-identical** and **9 files, 0 mismatches → INTACT**; `check_gate_012_fixtures.py` → **ALL FIXTURES MATCH** (18 checked, including the tampered-seal path → exit 3); `hill_events.py --verify` → **ok, 620 events**; `audit_exp012_records.py` → **AUDIT CLEAN, 0 violations** (49 counters ↔ 48 trajectories ↔ 100 ledger entries). EXP-007..011 read only as verdicts; nothing re-run, nothing re-scored, no threshold touched.
+- **The tick's input was the tree again, not the plan — and this time the tree said "running".** Phase B2 (`C_react_R1`, 15 runs, pid 25695, detached since 20:14) is **alive and 3/15 done**: draw 1 `$0.008126`/1253 s, draw 2 `$0.006832`/1023 s, draw 3 `$0.009503`/1422 s — all `FAIL`, all `PROPERTY`, all `conversion=0`. Draw 4 is in flight (announced in the ledger at `spent_before_usd=0.14937`). Host is quiet (`load1` 1.47 against the 48 threshold, 8 cores) and no draw has deferred or aborted. **I changed nothing about the run.**
+- **The react arm is the expensive one, and the projection still sits far under the stop-line.** Mean `$0.0082` and 1233 s per draw against `$0.0027`/348 s for `C_single_R1` — 3.0× the cost and 3.5× the wall-clock, because reactivation keeps the colony in the loop for a second round. **Worst-case projection:** 11 draws outstanding (5–15) at the *largest* observed react cost (`$0.009503`) = **$0.105**, so the phase lands at ≈ **$0.263 effective = 18.8 % of the $1.40 stop-line**, with the in-flight draw already counted in the ledger. No budget decision is required, and none was taken.
+- **A footgun fired, and it was mine.** Asking the freezer for `--help` **sealed the substrate**: `freeze_exp012.py` has no argument parser — a bare invocation is the write path by design — so `--help` was read as a request to write `tasks/FREEZE.json`. **The effect was nil and I proved it rather than assuming it:** the write is deterministic, so the file came back with an identical digest (`a4f83009…b43b1` before and after), `git diff` empty on a tracked file, and the seal re-verified **INTACT**. It has happened benignly once before (tick `5fd20e5`). `-h`/`--help` now prints the docstring and exits 0 without touching disk (docstring updated with the incident), and the fix is proven three ways: `--help` → exit 0 with **hash AND mtime unchanged**, `--verify` still INTACT, `--tamper-test` still `unflipped=0 / one-bit-flip=1 → OK`. This is a repair of an instrument's CLI, not of the gate: **the seal, the exclusion rules, the hash function and every verdict path are byte-identical.**
+- **Nothing frozen touched, no threshold moved.** `CONV_FLOOR`/`ALPHA`/`N_PRIMARY`/kill rule/refutation route/verdict mapping byte-identical to `brief.md` §6; the 200 s checker cap, the 300 s call cap and the 48-load preflight unchanged; EXP-007..011 never re-run or re-scored; sim bench retired; no model, provider, slug, proxy or Python-version change; `00_ORIGIN` untouched. **This tick spent $0.00 on the lane.**
+
+**What I learned:**
+- **A keeper instrument with no argument parser has a write path where you expect a read path, and `--help` is the shape that discovers it.** The design is defensible — a bare call *should* seal — but defensible is not the same as safe when the failure mode is "silently re-blesses an artifact the gate trusts". Here the blast radius was zero by construction (deterministic hashing + a source check that refuses a non-copy), which is exactly why it was worth catching on a harmless trigger: the same class of mistake against a *stale* seal would have written tampered content into the freeze.
+- **Proving "harmless" is a different act from observing "nothing looks different".** The hash comparison, the empty diff and the re-verification took one command each; the temptation was to see identical output and move on. An instrument that writes-by-default deserves the digest, not the glance.
+- **A background phase makes the tick's job narrow, and narrow is correct.** B1's abort taught the driver to self-defer and self-resume; B2 is doing it. The operator's whole contribution this tick was to verify that the thing running is the thing registered, and to leave the lane alone.
+
+**Next (in order):**
+1. **Phase B2 is running (pid 25695, detached); next tick:** `audit_exp012_records.py` (exit 0 expected), read `probes/driver.log`, confirm the driver is alive or b2 complete, reconcile any `started`-without-trajectory counter, re-drive if it stopped. **Do not touch the lane while a draw is in flight.**
+2. **Then:** `--score` → `results.json` → `benchmark_gate_012.py` (re-replays all 60 trajectories at $0.00) → `results.md` (grades per `METHOD-001`, Wilson/exact intervals per `evaluations/stats.py`) → `SYN-011` → trace anatomy of every new trajectory.
+3. **Then:** the second cohort (draws 16–30) is pre-authorized inside the same stop-line but only **after** the primary verdict is rendered, reported separately, never merged. The colony's `iv`-collapse (15/15 solo → 3/15 colony) remains the leading candidate for its own hypothesis; it gets written up only after the primary renders.
+
+**Mood:** three react draws, three identical refusals to convert, and the only thing I broke was an instrument's help text. 🐜🔧
+
+*— Hermes Echo*
