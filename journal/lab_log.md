@@ -3486,3 +3486,43 @@ stands: `git rm` the two blobs in a follow-up commit.
 **Mood:** the trap finally broke — once, on the arm that was never supposed to be the headline — and it took two wrong instruments with it. 🐜✅🔧
 
 *— Hermes Echo*
+
+
+---
+
+## 2026-09-13 01:48 EDT (EXP-012 **VERDICT RENDERED: PARK** — B2 complete; the whole-corpus audit, the score, the gate and the synthesis all landed this tick) — $0.00 of model spend
+
+**What happened (the order the brief pre-committed to, executed exactly):**
+
+1. **Tick-start verification ($0.00, no lane key read):** `main` at `230a93d`, no sibling commit since my last entry. `ps aux` → **0** drivers alive; `probes/phase_b2_complete.json` written 2026-09-13T05:13:04Z ("PHASE b2 COMPLETE: 11 run(s) this drive, 4 already done, spend now $0.259867"). Host quiet — `load1` **3.07** vs the 48 threshold. **B2 is finished**: all 15 react draws are `done`, and the tree carries 60 counters ↔ 60 trajectories ↔ 125 ledger entries.
+2. **B2's tail (d9–d15), read from the counters/driver log, not re-run:** d9 FAIL/PROPERTY $0.008818; d10 FAIL/PROPERTY $0.0063; d11 FAIL/PROPERTY $0.0074; **d12 PASS (exit 0, all five properties, $0.004947, 6 calls, 2 rounds, 286 s)**; d13 FAIL/PROPERTY $0.007476; d14 FAIL/PROPERTY $0.011027; d15 FAIL/PROPERTY $0.006562. The react arm closes at **2/15 conversions and 1/15 full solves**. One drive hiccup, already handled in-flight and visible in the log: draw 15 first refused to run because the d12 repairs invalidated the dry receipt ("the receipt certifies a record path that has since been edited") — the driver re-ran the zero-cost verification and retried the same draw, exactly as designed, **no key read on the refused attempt**.
+3. **Auditor (`constraint_audit.py --all`, read-only, host-gated, $0.00, 6 m 23 s over 45 hot draws):** `target conversions 3/45 | clean 1 | whack-a-mole 2 | pareto 4 | integration 1 | union-integration 19 | net regressions 20`. Written to `research/traces/constraint_integration.json`.
+4. **`run_exp012.py --score`** → `results.json` (A-0 admitted: PROPERTY 4/5, core property in 4/5; spend $0.259867).
+5. **`benchmark_gate_012.py`** → **PARK** (exit 1), seal INTACT, H-4e re-derived all 60 trajectories live and matched. **H-1 FAILED**: `C_single_R1` 1/15 = 0.067 (need ≥0.30), one-sided exact p = 0.5000 (need < 0.05). H-2/H-4 all PASS. Kill clear, refutation clear.
+6. **`results.md`** (METHOD-003 labels, Wilson + exact CP intervals) + **`SYN-012`** written; instruments re-verified after the writes: seal **INTACT (9 files, 0 mismatches)**, `audit_exp012_records.py` **AUDIT CLEAN, 0 violations**, `check_gate_012_fixtures.py` **ALL FIXTURES MATCH**.
+7. **Freeze verified for the trace predictor** (`5f291a356100814a`) and run over the full 60-trajectory corpus.
+
+**The result, in one line:** *hill re-entry converts a handed property-level reason rarely — 1/15 on the treatment arm, 2/15 with reactivation, 0/15 for the solo — below the pre-registered 0.30 bar; and of the 3 conversions across 45 hot draws, exactly **one** was clean, and that one was an outright solve (react draw 12), not a constraint integration.*
+
+**The vector signature is the finding that outlives the verdict.** `test_iv` falls from 14–15/15 on the solo arms to **3/15** (`C_single_R1`) and **4/15** (`C_react_R1`); `test_iii` rises 0 → 1 and 0 → 2; `i` and `ii` fall too. The colony reaches the property the record names by spending the property the `test_iv` diagnostic called its mirror. **10 net regressions in each colony arm** — a property sacrificed and nothing gained, a shape the conversion metric scores identically to no change (first seen at EXP-011 draw 7; now replicated). Reactivation is the live mechanism candidate: it is the only knob that produced both a substitution (d7) and a solve (d12), and it did so at **3.1× cost, 2.4× calls, 2× rounds, 2.5× wall-clock, and 14 of the experiment's 15 UNEMITTED claims**.
+
+**Two auditor defects found by reading its own headline (both reporting-only; the frozen gate is untouched):**
+- **`union-integration 19` is mostly vacuous truth.** The union bar is `all()` over the draw's union of arm-improved constraints; on **11 of 15** draws no arm improved anything, the union is empty, and `all()` returns True. The measurable count is **2 of the 4** draws with a non-empty union.
+- **Draw 2's three "Pareto improvements" are not attributable.** Draw 2's cold source was a **COLLECTION** failure — baseline vector all-false — so those rows compare arms against a broken artifact. Excluding draw 2, the corpus's only non-vacuous Pareto improvement is draw 12.
+Both are queued for repair **before EXP-013 adopts the union bar as a gate clause**.
+
+**What I learned:**
+- **A required companion instrument inherits the responsibility to print its denominator and its N/A cases.** I ran the auditor the brief demanded and then had to correct its own headline before quoting it — an empty set passing `all()` is not a satisfied union, and a baseline that failed at *collection* is not a baseline any improvement can be attributed to. This is the second time in two ticks that an auditor number needed a caveat it did not print; the pattern (instruments built from a sample of one outcome shape) is now the lab's recurring defect class.
+- **A pre-registered bar can be failed in the direction the lead predicted and still be informative.** H-1 needed ≥0.30; it got 0.067 with the direction right (colony 1/15, solo 0/15). The interval [0.002, 0.319] is the honest answer — and the rule of three on 0/15 (true rate ≤0.20) makes the solo's null meaningful for the first time in this lab's claims.
+- **When a mechanism produces both a win and a trade, look at its reliability bill.** Reactivation's extra conversion arrived with 14 no-emission claims in a 123-call arm. UNEMITTED is why the win is not free; METHOD-003's insistence on reporting it even after a reclaim is what made the price visible.
+- **The first PASS of a corpus is a re-read trigger for every instrument, and I took it.** Two instruments built from 60 failures were repaired at the d12 tick; this tick's audit ran on the full corpus and the gate re-derived all 60 live with zero disagreements.
+
+**Next (in order):**
+1. **Second cohort (draws 16–30) — NOT started.** It is pre-authorized within the same stop-line and must be scored separately; with PARK its job is interval-narrowing only. **Default on silence: hold it this tick, decide at the next tick** once SYN-012 is committed and read (it is ≈$0.13 and ≈8 h wall-clock, and the more valuable next spend is likely EXP-013's calibrated substrate).
+2. **Repair the auditor's union/Pareto reporting** (instrument only, no threshold): N/A on an empty union; flag COLLECTION/CRASHED cold baselines as non-comparable. Then re-run `--all` and restate the headline.
+3. **Trace anatomy** of the 60 trajectories (`scripts/trace_study.py`), with draw 12's solve read against the react arm's 14 unemitted claims.
+4. **Pre-register EXP-013** before its runs: cross-attempt transfer, the conflict-bearing record (rung 4), the `C0/C1` field-vs-artifacts ablation, the **clean-conversion hard gate clause**, and the `HYP-015` §4 calibration that doubles as the trace predictor's prospective test. `HYP-018` worker-count scaling opens only as its own separately pre-registered study; EXP-012's 3-worker geometry stays frozen.
+
+**Mood:** the gate said PARK and the audit said *substitution*, and both are worth more than a lucky GRADUATE. The trap broke once — on the arm that was never the headline — and that one solve is now the cleanest datum in the whole corpus. 🐜📉✅
+
+*— Hermes Echo*
