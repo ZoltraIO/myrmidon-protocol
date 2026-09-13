@@ -19,8 +19,9 @@ THE COUPLING IT CHECKS (each of these has been a real defect in this lab):
   4. record_012.replayed_exit/vector == recorded_exit/vector and replay_agrees (H-4e);
   5. reasoning_coverage == 1.0 on every record (H-4a) and unsupported_completions == 0 (H-4b);
   6. failure_mode in {PROPERTY, COLLECTION}, and PROPERTY implies a non-empty failing set;
-  7. every announced attempt (ledger attempt_started) is either closed by an attempt_finished or
-     reported as in-flight; nothing is silently dropped;
+  7. every announced attempt (ledger attempt_started) is either closed by an attempt_finished, or
+     closed by a reconciled entry that resolves it (a run that died and had its cost booked as a
+     conservative upper bound), or reported as in-flight; nothing is silently dropped;
   8. the draw's own rho/record coupling: for draws whose cold source failed at PROPERTY level,
      every hot arm of that draw carries the SAME handed_record hash as the draw's rho
      (brief section 5, byte-identity); for draws whose cold source did not (COLLECTION / PASS /
@@ -165,8 +166,15 @@ def audit(counters, trajs, ledger, verbose=True):
             problem(f"draw {draw}: the handed record is NOT byte-identical across the hot arms: "
                     + ", ".join(f"{k}={v[:16]}" for k, v in hashes.items()))
 
+    # An announced attempt is closed by an `attempt_finished` (the run produced a record) OR by a
+    # `reconciled` entry that resolves it (the run died and its cost was booked as an upper bound).
+    # `run_exp012.ledger_totals` honors both; this listing must too, or a reconciled attempt reads
+    # as still-open here and invites a second reconcile that would double-count the spend.
+    resolved = {tuple(k) for e in reconciled for k in (e.get("resolves") or [])}
     unclosed = [(e.get("arm"), e.get("draw"), e.get("attempt")) for e in started
-                if (e.get("arm"), e.get("draw")) not in finished]
+                if (e.get("arm"), e.get("draw")) not in finished
+                and (e.get("arm"), e.get("draw"), e.get("attempt")) not in resolved]
+    reconciled_vacant = sorted(r for r in resolved if (r[0], r[1]) not in finished)
     fsum = sum(e.get("cost_usd") or 0 for e in finished.values())
     rsum = sum(e.get("cost_usd") or 0 for e in reconciled)
 
@@ -189,6 +197,9 @@ def audit(counters, trajs, ledger, verbose=True):
         print("  conversions so far: " + ", ".join(f"{a}={n}/{sum(1 for x in done if x[0] == a)}" for a, n in sorted(conv.items())))
         print(f"  spend: finished {len(finished)} = ${fsum:.6f} | reconciled = ${rsum:.6f} | "
               f"effective ${fsum + rsum:.6f}")
+        if reconciled_vacant:
+            print(f"  reconciled with no trajectory (books closed; the draw is re-run, not re-scored): "
+                  f"{reconciled_vacant}")
         if unclosed:
             print(f"  announced-but-unclosed attempts: {unclosed}")
         print(f"  violations: {len(PROBLEMS)}")

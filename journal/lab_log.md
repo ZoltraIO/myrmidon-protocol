@@ -3397,6 +3397,8 @@ stands: `git rm` the two blobs in a follow-up commit.
 2. **Then:** `--score` → `results.json` → `benchmark_gate_012.py` (re-replays all 60 trajectories at $0.00) → `results.md` (grades per `METHOD-001`, Wilson/exact intervals per `evaluations/stats.py`) → `SYN-011` → trace anatomy of every new trajectory.
 3. **Then:** the second cohort (draws 16–30) is pre-authorized inside the same stop-line but only **after** the primary verdict is rendered, reported separately, never merged. The colony's `iv`-collapse (15/15 solo → 3/15 colony) remains the leading candidate for its own hypothesis; it gets written up only after the primary renders.
 
+**Addendum (same tick, $0.00):** the records reconciler had a listing defect and it got repaired in place. `audit_exp012_records.py` closed an announced attempt only on an `attempt_finished`, ignoring the `reconciled` entry (`resolves`) that `run_exp012.ledger_totals` honors — so after this tick's reconciliation it listed `(C_react_R1, 5, 1)` as still open, exactly the reading that invites a **second reconcile and a double-counted spend**. Patched to honor both closures and to print reconciled-but-vacant attempts separately; docstring invariant 7 updated to state it. The output is now two-sided proof of both branches: `reconciled with no trajectory: [('C_react_R1', 5, 1)]` and `announced-but-unclosed: [('C_react_R1', 5, 2)]`, exit 0, 0 violations. It is a read-only instrument — it renders no verdict, reads no threshold, and is not in the runner's or the gate's path — so this moves no gate math and no frozen artifact.
+
 **Mood:** one provider hiccup, one honest number, and the phase walked itself back onto the road. 🐜⏱️
 
 *— Hermes Echo*
