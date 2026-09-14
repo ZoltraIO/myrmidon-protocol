@@ -36,6 +36,16 @@ Exit codes:  0 = no live run / the live run is progressing
              4 = live run gone but the announced attempt is unreconciled (the next live run
                  will refuse until it is settled)
 
+REPAIRED 2026-09-14 05:0x EDT (found live during R4 draw 14 attempt 3): the `--spend` reading
+printed `spend: None (None)` for EVERY in-flight draw.  It was not a broken read: while an
+attempt is announced and not yet closed the runner refuses to name a number and prints
+`effective spend: NOT COMPUTABLE ...`, and the first cut of this probe only looked for a `$`
+after the phrase.  A refusal is now its own named reading (`unreconciled` + `unclosed`), can
+never render as `None`, and both shapes are pinned in `--selftest` against the runner's real
+output text.  Read-only: nothing here writes, and `run_exp013.py` / `diag_exp013.py` are the
+only hashed instruments, so this file can be repaired mid-flight without touching the dry
+receipt.
+
 Usage:  python3 scripts/probe_live_run.py [--samples 3] [--interval 6] [--spend]
 """
 from __future__ import annotations
@@ -198,8 +208,13 @@ def _verdict(peer_sets: list[tuple], kid_sets: list[tuple], l0: dict, l1: dict) 
 
 
 def selftest() -> int:
-    """The instrument's own three-state proof: it must say PROGRESSING when a signal moves and
-    QUIET when none does, and it must recognise the runner's argv and not the driver's."""
+    """The instrument's own proof: it must say PROGRESSING when a signal moves and QUIET when
+    none does, it must recognise the runner's argv and not the driver's, and it must render the
+    spend reading's three states (a number / a named refusal / nothing printed) distinctly.
+
+    The old pass line claimed `13 pure checks` while the function actually held 17 assertions --
+    a stale number is a small lie in the same family as the `None` this repair removed, so the
+    count claim is gone and each check now names itself by failing."""
     problems = []
     if _parse_leader("48:27 0:00.79 0.0") != {"etime": "48:27", "cpu": "0:00.79", "pct": "0.0"}:
         problems.append("leader parsing")
@@ -254,29 +269,105 @@ def selftest() -> int:
         problems.append("elapsed parsing")
     if _elapsed_s("bogus") != -1:
         problems.append("elapsed parsing (unreadable input)")
-    print("PROBE SELF-TEST: " + ("OK (13 pure checks, 4 states)" if not problems
-                                 else "FAILED: " + "; ".join(problems)))
+    # -- the spend reading: a refusal is the NORMAL in-flight state and must never read as None.
+    # Fixture text is the runner's own output, copied from the live draw this repair was found on.
+    in_flight = ("EXP-013 spend — stop-line $1.40 (brief section 9)\n"
+                 "  ledger: 158 entries, recorded $0.384245, reconciled $0.040200, "
+                 "unreconciled attempts 1 [('R4', 14, 3)]\n"
+                 "  effective spend: NOT COMPUTABLE while an attempt is unreconciled — REFUSING "
+                 "to compute spend: 1 announced attempt(s) never closed [('R4', 14, 3)] — their "
+                 "cost is unknown until it is recorded explicitly:\n")
+    in_flight += ("  ! the ledger's recorded sum ($0.384245) disagrees with the records' own "
+                  "reported cost ($0.380569)\n")
+    p = _parse_spend(in_flight)
+    if not (p["unreconciled"] and p["effective_usd"] is None
+            and p["unclosed"] == "[('R4', 14, 3)]" and p["raw_tail"]):
+        problems.append("spend parsing (an in-flight refusal must be NAMED, not dropped)")
+    if "None" in _spend_line(p) or "NOT COMPUTABLE" not in _spend_line(p):
+        problems.append("spend rendering (a refusal must never render as None)")
+    clean = ("EXP-013 spend — stop-line $1.40 (brief section 9)\n"
+             "  effective spend $0.424445 -> 30.32% of the stop-line\n")
+    c = _parse_spend(clean)
+    if not (c["effective_usd"] is not None and abs(c["effective_usd"] - 0.424445) < 1e-9
+            and c["stop_line_pct"] == "30.32% of the stop-line" and not c["unreconciled"]):
+        problems.append("spend parsing (a clean reading)")
+    if not _spend_line(c).startswith("$0.424445"):
+        problems.append("spend rendering (a clean reading must print the number)")
+    empty = _parse_spend("")
+    if empty["effective_usd"] is not None or empty["unreconciled"]:
+        problems.append("spend parsing (empty input)")
+    if "UNAVAILABLE" not in _spend_line(empty):
+        problems.append("spend rendering (three states must be distinguishable)")
+    if len({_spend_line(_parse_spend(in_flight)), _spend_line(c), _spend_line(empty)}) != 3:
+        problems.append("spend rendering (the three states must render three different lines)")
+    print("PROBE SELF-TEST: " + ("OK — parsers (leader/peers/children/elapsed/spend), the verdict "
+                                 "map and the spend rendering each pinned by their own fixtures"
+                                 if not problems else "FAILED: " + "; ".join(problems)))
     return 0 if not problems else 1
 
 
-def spend_readings() -> dict:
-    """The runner's OWN arithmetic (`--spend`), plus the ledger's last relevant line."""
-    txt = run([sys.executable, str(RUNNER), "--spend"], timeout=90)
-    out = {"effective_usd": None, "unreconciled": None, "stop_line_pct": None, "raw_tail": []}
+def _parse_spend(txt: str) -> dict:
+    """Pure: the runner's own `--spend` output -> the reading, with a REFUSAL NAMED.
+
+    Two shapes exist and they mean different things:
+
+      * `effective spend $0.424445 -> 30.32% of the stop-line`                    (a real number)
+      * `effective spend: NOT COMPUTABLE while an attempt is unreconciled — REFUSING to compute
+        spend: 1 announced attempt(s) never closed [('R4', 14, 3)] — ...`
+
+    The second is the NORMAL state during a live draw (the in-flight attempt is announced and not
+    yet closed, so the runner declines to name a number).  The first cut of this probe looked only
+    for a `$` after the phrase, so that state printed as `None` — indistinguishable from a broken
+    read, in exactly the moment the probe is most used.  A refusal is now its own reading."""
+    out = {"effective_usd": None, "stop_line_pct": None, "unreconciled": False,
+           "refusal": None, "unclosed": None, "raw_tail": []}
     for line in txt.splitlines():
-        line = line.strip()
-        if "effective spend" in line and "$" in line:
-            body = line.split("$", 1)[1]
-            try:
-                out["effective_usd"] = float(body.split()[0])
-            except (IndexError, ValueError):
-                pass
-            if "%" in line:
-                out["stop_line_pct"] = line.split("->", 1)[-1].strip()
-        if "NOT COMPUTABLE" in line:
-            out["unreconciled"] = True
-        if line.startswith("!"):
-            out["raw_tail"].append(line)
+        s = line.strip()
+        if s.startswith("effective spend"):
+            if "NOT COMPUTABLE" in s:
+                out["unreconciled"] = True
+                out["refusal"] = s.split("NOT COMPUTABLE", 1)[1].lstrip(" :\u2014-").strip()
+            elif "$" in s:
+                try:
+                    out["effective_usd"] = float(s.split("$", 1)[1].split()[0])
+                except (IndexError, ValueError):
+                    pass
+                if "->" in s:
+                    out["stop_line_pct"] = s.split("->", 1)[1].strip()
+        if s.startswith("!") and "recorded sum" in s:
+            out["raw_tail"].append(s)
+        if out["unclosed"] is None and "never closed" in s:
+            m = re.search(r"never closed\s*(\[[^\]]*\])", s)
+            if m:
+                out["unclosed"] = m.group(1)
+    return out
+
+
+def _spend_line(sp: dict) -> str:
+    """Pure: one line for the spend reading.  A refusal is NEVER rendered as `None`; the three
+    states (a number / a refusal / nothing printed at all) each say which one they are."""
+    if sp.get("unreconciled"):
+        return ("NOT COMPUTABLE — the ledger still holds an announced attempt that has not closed"
+                + (f" {sp['unclosed']}" if sp.get("unclosed") else "")
+                + "; the number returns when that attempt closes (or --reconcile-spend settles it)"
+                + (f" :: {sp['refusal'][:120]}" if sp.get("refusal") else ""))
+    if sp.get("effective_usd") is None:
+        return "UNAVAILABLE — the runner printed no effective-spend line (read its raw output)"
+    return f"${sp['effective_usd']:.6f} ({sp.get('stop_line_pct')})"
+
+
+def _report_spend(sp: dict) -> None:
+    """Print the spend reading and, when present, the runner's own standing warning."""
+    ev = sp.get("last_ledger_event")
+    print(f"  spend: {_spend_line(sp)}" + (f"  last ledger event: {ev}" if ev else ""))
+    for w in sp.get("raw_tail", [])[:1]:
+        print(f"  warn| {w[:200]}")
+
+
+def spend_readings() -> dict:
+    """The runner's OWN arithmetic (`--spend`), parsed purely, plus the ledger's last event."""
+    txt = run([sys.executable, str(RUNNER), "--spend"], timeout=90)
+    out = _parse_spend(txt)
     last = None
     if SPEND_LEDGER.exists():
         for ln in SPEND_LEDGER.read_text().splitlines()[-40:]:
@@ -321,9 +412,7 @@ def main() -> int:
         verdict, rc = "NO-RUN", 0
         spent = spend_readings() if a.spend else {}
         if a.spend:
-            print(f"  spend: {spent.get('effective_usd')} ({spent.get('stop_line_pct')})")
-            if spent.get("last_ledger_event"):
-                print(f"  last ledger event: {spent['last_ledger_event']}")
+            _report_spend(spent)
         if spent.get("unreconciled"):
             verdict, rc = "UNRECONCILED-ATTEMPT", 4
     else:
@@ -370,9 +459,7 @@ def main() -> int:
         if verdict == "LIVE-PROGRESSING":
             rc = 0
         if a.spend:
-            sp = spend_readings()
-            print(f"  spend: {sp.get('effective_usd')} ({sp.get('stop_line_pct')})"
-                  f"  last ledger event: {sp.get('last_ledger_event')}")
+            _report_spend(spend_readings())
     print(f"  VERDICT: {verdict}")
     if verdict == "LIVE-QUIET":
         print("    A quiet sample is NOT proof of a hang: a reasoning call can sit silent for")
