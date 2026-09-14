@@ -301,7 +301,16 @@ def check_closure(ledger, counters):
         # an announced attempt with no counter/no trajectory and a counter still `started` is in flight
         problem(f"{arm} d{draw} attempt {attempt}: announced but neither finished nor reconciled "
                 f"(in flight, or dropped without booking its cost)")
-    fsum = sum(e.get("cost_usd") or 0 for e in ledger if e.get("event") == "attempt_finished")
+    # `recorded` in the runner's `ledger_totals()` is BOTH the arm closures and the RECORDER
+    # closures — a recorder call is announced and closed like an arm attempt, and its cost is part
+    # of what the stop-line reads. Summing only `attempt_finished` here under-reported `effective`
+    # by the whole recorder line item: $0.013856 (25.9 % of the stop-line read $0.348393 here vs the
+    # runner's $0.362249) at 10 R4 draws, and it grows ~$0.0014 with EVERY treatment draw, so the
+    # number this audit named "effective" was silently drifting away from the number the stop-line
+    # actually reads. Found live 2026-09-14 while auditing the R4 d10 transport casualty.
+    # Display/instrument only: the gate reads no spend number, and nothing about a verdict moves.
+    fsum = sum(e.get("cost_usd") or 0 for e in ledger
+               if e.get("event") in ("attempt_finished", "recorder_finished"))
     rsum = sum(e.get("cost_usd") or 0 for e in ledger if e.get("event") == "reconciled")
     return unclosed, fsum, rsum
 
@@ -336,7 +345,9 @@ def audit(counters, trajs, ledger, verbose=True):
         print("  target conversions (REPORTED, H-3 — NOT the gating clean/union endpoint; "
               "a FAIL can convert): "
               + ", ".join(f"{a}={n}/{len(by_arm[a])}" for a, n in sorted(conv.items())))
-        print(f"  spend: finished ${fsum:.6f} | reconciled ${rsum:.6f} | effective ${fsum + rsum:.6f}")
+        print(f"  spend: finished (attempts+recorders) ${fsum:.6f} | reconciled ${rsum:.6f} | "
+              f"effective ${fsum + rsum:.6f}  [the ledger's recorded+reconciled — the same basis "
+              f"the runner's stop-line reads]")
         print(f"  announced-but-unclosed attempts (may be in flight): {unclosed or 'none'}")
         print(f"  VIOLATIONS: {len(PROBLEMS)}")
         for p in PROBLEMS:
@@ -469,6 +480,29 @@ def selftest():
     after = _digest_store(live)
     if before != after:
         problems.append("the LIVE store changed during the self-test — the instrument wrote where it must not")
+
+    # (d) THE SPEND PIN: the audit's own arithmetic must equal the runner's ledger reading — the
+    #     number the stop-line is checked against. Caught live 2026-09-14: this instrument's sum
+    #     omitted every recorder closure, so the figure it printed as "effective" sat ~$0.0139 below
+    #     the runner's (and drifted ~$0.0014 further below with every treatment draw). The pin is an
+    #     EQUALITY against the runner's own function, not a restatement of the same expression, so
+    #     either side drifting alone fails here.
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import run_exp013 as X
+        _c, _t, _l = collect(live)
+        _unclosed, fsum_live, rsum_live = check_closure(_l, _c)
+        recorded, reconciled, _open, _detail = X.ledger_totals()
+        if abs((fsum_live + rsum_live) - (recorded + reconciled)) > 1e-9:
+            problems.append(
+                f"the audit's spend basis (${fsum_live + rsum_live:.6f}) disagrees with the "
+                f"runner's ledger reading (${recorded + reconciled:.6f}) while both call the same "
+                f"quantity 'effective'")
+        if not any(e.get("event") == "recorder_finished" for e in _l):
+            problems.append("the live ledger carries no recorder closure, so this pin cannot "
+                            "exercise the recorder half of the sum")
+    except Exception as e:  # a pin that cannot run must say so, never pass silently
+        problems.append(f"could not cross-check the spend basis against the runner: {e!r}")
 
     print(f"SELFTEST corruption: {fired['violations']} violation(s) and {fired['void']} void(s) detected")
     ok = fired["void"] >= 1 and fired["violations"] >= 1 and not problems
