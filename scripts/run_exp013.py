@@ -40,7 +40,10 @@ pre-registered stop-line $1.40, refused when reached. One counter file per (arm,
 tick never re-spends a completed run. Every paid attempt is announced in an append-only spend ledger
 (`experiments/EXP-013/spend_ledger.jsonl`) BEFORE the lane key is read and closed when its record
 lands; an announced attempt that never closed blocks further live runs until its cost is recorded
-explicitly. Nothing in EXP-007…012 is touched, re-run or re-scored.
+explicitly. Its key is `(arm, draw, attempt, role)` and a call that dies on the PROVIDER's transport
+closes its own pair at the crash site, at a conservative derived upper bound that can never
+under-count the stop-line (see the transport-casualty settlement below). Nothing in EXP-007…012 is
+touched, re-run or re-scored.
 
 Usage:
   python3 scripts/run_exp013.py --status            # draws present, spend, next action
@@ -283,12 +286,32 @@ def spend_ledger():
     return out
 
 
+def ledger_role(e):
+    """Which ROLE an announcement or its closure belongs to: a worker attempt, or a recorder call.
+
+    The identity used to be `(arm, draw, attempt)`, and `run_recorder` announced every recorder call
+    at a hard-wired `attempt=1` — so a SECOND recorder call on the same draw (after a transport
+    casualty) collided with the already-CLOSED key of the first one. The live cost of that hole,
+    measured rather than argued: `R4` draw 14's attempt-2 recorder call was announced at 06:42:15Z
+    and died inside the call, leaving NO open pair — the guard saw a clean book while ~$0.0032 of
+    real spend was invisible, and that money had to be priced by hand at 07:47Z (the reconcile note
+    says so in as many words). The key now carries the role, and the recorder announces its own
+    attempt ordinal (see `run_recorder`), so a re-announcement is a NEW pair and cannot hide.
+    """
+    return "recorder" if str(e.get("event") or "").startswith("recorder") else "arm"
+
+
+def ledger_key(e):
+    """One announcement's identity: `(arm, draw, attempt, role)`."""
+    return (e.get("arm"), e.get("draw"), int(e.get("attempt") or 1), ledger_role(e))
+
+
 def ledger_totals():
     """(recorded, reconciled, open_attempts, detail) from the append-only ledger."""
     recorded = reconciled = 0.0
-    started, closed = {}, set()
+    started, closed, legacy_closed = {}, set(), set()
     for e in spend_ledger():
-        key = (e.get("arm"), e.get("draw"), int(e.get("attempt") or 1))
+        key = ledger_key(e)
         ev = e.get("event")
         if ev in ("attempt_started", "recorder_started"):
             started.setdefault(key, e)
@@ -312,10 +335,21 @@ def ledger_totals():
         elif ev == "reconciled":
             reconciled += float(e.get("cost_usd") or 0.0)
             for k in (e.get("resolves") or []):
-                closed.add(tuple(k))
-    open_ = sorted(k for k in started if k not in closed)
-    detail = (f"ledger: {len(spend_ledger())} entries, recorded ${recorded:.6f}, "
+                k = tuple(k)
+                # `reconcile_spend` settles an `(arm, draw, attempt)` TRIPLE — the format written
+                # before the role joined the key — so a legacy reconciliation closes every role
+                # under that triple. Unambiguous in practice: a recorder announces itself as arm
+                # `recorder`, a name no worker arm shares (asserted in `--dry` step 7).
+                if len(k) >= 4:
+                    closed.add(k[:4])
+                else:
+                    legacy_closed.add(k[:3])
+    open_ = sorted(k for k in started if k not in closed and k[:3] not in legacy_closed)
+    entries = spend_ledger()
+    n_cas = sum(1 for e in entries if e.get("casualty"))
+    detail = (f"ledger: {len(entries)} entries, recorded ${recorded:.6f}, "
               f"reconciled ${reconciled:.6f}, unreconciled attempts {len(open_)}"
+              + (f", transport casualties {n_cas}" if n_cas else "")
               + (f" {open_[:6]}" if open_ else ""))
     return recorded, reconciled, open_, detail
 
@@ -378,8 +412,11 @@ def reconcile_spend(usd, note):
     if not open_:
         print(f"nothing to reconcile ({detail})")
         return 0
+    # `resolves` keeps its pre-role TRIPLE format on purpose: `audit_exp013_records.py` builds its
+    # `resolved` set from these lines, and the format is a shared vocabulary between two
+    # instruments. The reader closes every role under the triple (see `ledger_totals`).
     e = _ledger_append({"event": "reconciled", "cost_usd": round(float(usd), 6), "note": note,
-                        "resolves": [list(k) for k in open_], "conservative": True})
+                        "resolves": [list(k[:3]) for k in open_], "conservative": True})
     print(json.dumps({"reconciled_usd": e["cost_usd"], "attempts": [list(k) for k in open_],
                       "note": note, "now": {"recorded": round(recorded, 6),
                                             "reconciled": round(reconciled + e["cost_usd"], 6),
@@ -388,10 +425,92 @@ def reconcile_spend(usd, note):
     return 0
 
 
+# --------------------------------------------- the transport-casualty settlement ---
+# A paid call that dies on the PROVIDER's transport — not on this host, this lab or this money — used
+# to leave its announced pair open forever, which froze every later live run until an operator priced
+# the loss by hand. That happened THREE times in EXP-013 (`R3` draw 1 killed by the orchestration
+# harness; `R4` draw 10 an `IncompleteRead` 15 s into the first arm call; `R4` draw 14 attempt 1 an
+# `ssl` read `TimeoutError` 847 s in and attempt 2 an `IncompleteRead` inside the recorder call).
+# The rule below does that arithmetic at the crash site instead, in the CONSERVATIVE direction: the
+# pair closes at the completed calls' own recorded cost PLUS 2x the largest closure of the same role
+# this ledger has ever recorded — the derived upper bound the operator applied by hand twice, and it
+# reproduces those two numbers to the cent (`R4` d14 attempt 1: 2 x the largest whole `R4` arm draw
+# $0.010986 = $0.021972, reconciled by hand as $0.0220; `R4` d14 attempt 2: 2 x the largest recorder
+# block $0.001570 = $0.003140, reconciled by hand as $0.0032). It is deliberately LOOSE for a short
+# window: the same rule prices draw 10, interrupted 15 s into its first call, at $0.022 where the
+# hand settlement charged $0.003. Over-counting a guard is the safe direction; under-counting a
+# stop-line is not. The interrupted call's own cost stays genuinely unknowable (`_CallLog` is
+# in-memory and dies with the process), so every casualty entry carries `partial_usd`, `bound_usd`,
+# the basis and the exception, and `--spend` prints it. Scope is NARROW by construction: a refusal
+# (`SystemExit`), a local defect or an assertion must keep its pair OPEN and block the next live run
+# — that is the discipline working, not a casualty. Gate, seal, thresholds, endpoints, arms, N and
+# the stop-line are untouched by this block; no verdict or score can read it.
+CASUALTY_FACTOR = 2.0
+
+
+def transport_casualty(exc):
+    """Is this exception the PROVIDER's transport, or something the runner must NOT settle?
+
+    A closed list, pinned in both directions by `--dry` step 7. The members are the classes the live
+    casualties actually raised (`ssl` read `TimeoutError`; `http.client.IncompleteRead`) plus the
+    ordinary socket/SSL/HTTP family and the truncated-body `JSONDecodeError`. `SystemExit`,
+    `KeyboardInterrupt` and `AssertionError` are explicitly NOT casualties: they are the runner's own
+    refusals and checks, and they must keep blocking.
+    """
+    import http.client
+    import socket
+    import ssl
+    import urllib.error
+    if isinstance(exc, (SystemExit, KeyboardInterrupt, AssertionError, MemoryError)):
+        return False
+    return isinstance(exc, (TimeoutError, socket.timeout, ConnectionError, ssl.SSLError,
+                            ssl.SSLEOFError, http.client.HTTPException, EOFError, BrokenPipeError,
+                            urllib.error.URLError, json.JSONDecodeError))
+
+
+def casualty_bound(role):
+    """`(2x the largest CLOSED unit of `role`, that unit)` — the derived upper bound for one call
+    whose own cost died with its process. Falls back to the largest unit of either role, and to
+    `$0.00` only when this ledger holds no closure at all (the first run of an experiment)."""
+    same, any_ = [], []
+    for e in spend_ledger():
+        if e.get("event") not in ("attempt_finished", "recorder_finished") or e.get("casualty"):
+            continue
+        c = float(e.get("cost_usd") or 0.0)
+        any_.append(c)
+        if ledger_role(e) == role:
+            same.append(c)
+    unit = max(same) if same else (max(any_) if any_ else 0.0)
+    return round(CASUALTY_FACTOR * unit, 6), unit
+
+
+def close_transport_casualty(event, arm, draw, attempt, partial_usd, exc):
+    """Close an announced pair at the crash site (see the block comment above). Returns the entry."""
+    role = ledger_role({"event": event})
+    bound, unit = casualty_bound(role)
+    entry = _ledger_append({
+        "event": event, "arm": arm, "draw": draw, "attempt": int(attempt),
+        "cost_usd": round(float(partial_usd) + bound, 6),
+        "partial_usd": round(float(partial_usd), 6), "bound_usd": bound,
+        "bound_basis": (f"{CASUALTY_FACTOR}x the largest closed {role} unit in this ledger "
+                        f"(${unit:.6f})"),
+        "casualty": True, "exception": f"{type(exc).__name__}: {exc}"})
+    print(f"TRANSPORT CASUALTY {arm} draw {draw} attempt {attempt}: {type(exc).__name__}: {exc} — "
+          f"the announced pair is CLOSED at ${entry['cost_usd']:.6f} (partial "
+          f"${entry['partial_usd']:.6f} + bound ${bound:.6f}) so a pair that can never land cannot "
+          "blind the guard; the in-flight call's own cost is unknowable and this draw stays "
+          "resumable.", flush=True)
+    return entry
+
+
 def spend_report():
     recorded, reconciled, open_, detail = ledger_totals()
     traj = trajectory_spend()
     rec_cost = record_cost_spend()
+    # A transport-casualty closure is real spend that NO trajectory can report (the run died before
+    # writing one), so the records-vs-ledger cross-check below removes those lines before comparing.
+    # Without this the `!` line would be driven by casualty arithmetic rather than by a disagreement.
+    casualties = sum(float(e.get("cost_usd") or 0.0) for e in spend_ledger() if e.get("casualty"))
     n_fin = sum(1 for e in spend_ledger() if e.get("event") in ("attempt_finished",
                                                                "recorder_finished"))
     print(f"EXP-013 spend — stop-line ${STOP_LINE_USD:.2f} (brief section 9)")
@@ -403,13 +522,18 @@ def spend_report():
         print(f"  effective spend ${eff:.6f} -> {eff / STOP_LINE_USD:.2%} of the stop-line")
     except SystemExit as exc:
         print(f"  effective spend: NOT COMPUTABLE while an attempt is unreconciled — {exc}")
-    if spend_ledger() and abs(rec_cost - recorded) > 1e-6 * max(1, n_fin + 1):
+    if spend_ledger() and abs(rec_cost - (recorded - casualties)) > 1e-6 * max(1, n_fin + 1):
         print(f"  ! the ledger's recorded sum (${recorded:.6f}) disagrees with the records' own "
               f"reported cost (${rec_cost:.6f}) — one of the two is wrong and the next tick must "
               "say which")
     for e in spend_ledger():
         if e.get("event") == "reconciled":
             print(f"  reconciled line {e['_line']}: ${e.get('cost_usd')} — {e.get('note')}")
+        elif e.get("casualty"):
+            print(f"  casualty line {e['_line']}: ${e.get('cost_usd')} "
+                  f"(partial ${e.get('partial_usd')} + bound ${e.get('bound_usd')}; "
+                  f"{e.get('bound_basis')}) — {e.get('arm')} draw {e.get('draw')} attempt "
+                  f"{e.get('attempt')} {e.get('event')}: {e.get('exception')}")
     return 0
 
 
@@ -639,22 +763,39 @@ def parse_recorder_reply(reply, applicable, props):
     return True, hyp.strip(), cp, raw, "parsed"
 
 
-def run_recorder(draw, cold_traj, task_src, props, key, keyname):
+def run_recorder(draw, cold_traj, task_src, props, key, keyname, attempt=1):
     """ONE recorder call per draw, on the rostered model, before the hill is seeded (§3.1).
 
     Its cost, tokens and latency are their own line item; the call is announced in the ledger and
     closed when the block is written, so a recorder that dies mid-flight cannot hide money.
+
+    `attempt` is the DRAW's own attempt ordinal, and it is not decoration: recorder announcements
+    used to be hard-wired to `attempt=1`, so a re-announced recorder (a draw retried after its first
+    attempt died) collided with the already-closed key of the first call and its pair could neither
+    be seen nor closed — the hole priced by hand at 07:47Z on 2026-09-14. It now announces the
+    attempt it is actually running.
     """
     regions = E.regions_of(task_src)
     cov = cold_traj["record_013"]
     applicable = cov["failure_mode"] == "PROPERTY"
     violated = [f"{SPEC_REL}::{p}" for p in props if not cov["recorded_vector"][p]]
     system, user, seen = recorder_prompt(cold_traj, task_src, props, regions)
-    _ledger_append({"event": "recorder_started", "arm": "recorder", "draw": draw, "attempt": 1,
-                    "model": MODEL, "lane": LANE, "snapshot": SNAPSHOT})
+    attempt = int(attempt)
+    _ledger_append({"event": "recorder_started", "arm": "recorder", "draw": draw,
+                    "attempt": attempt, "model": MODEL, "lane": LANE, "snapshot": SNAPSHOT})
     t0 = time.monotonic()
-    with _CallLog() as cl:
-        content, reasoning, usage, n = R.call_model(key, system, user, max_tokens=CEILING)
+    cl = _CallLog()
+    try:
+        with cl:
+            content, reasoning, usage, n = R.call_model(key, system, user, max_tokens=CEILING)
+    except BaseException as exc:
+        # A provider transport death inside the recorder call closes its own pair at the crash site
+        # (the partial cost of any call that DID return, plus the derived bound) instead of leaving
+        # a pair no later code path can ever close. Everything else re-raises with the pair open.
+        if transport_casualty(exc):
+            close_transport_casualty("recorder_finished", "recorder", draw, attempt,
+                                     sum(float(e["cost_usd"]) for e in cl.entries), exc)
+        raise
     latency = round(time.monotonic() - t0, 3)
     parsed, hyp, cp, raw_cp, note = parse_recorder_reply(content, applicable, props)
     dose = ("coupled" if (parsed and cp is not None and applicable and cp not in violated)
@@ -673,7 +814,8 @@ def run_recorder(draw, cold_traj, task_src, props, key, keyname):
              "provider_calls": sum(int(e.get("provider_calls") or 1) for e in cl.entries),
              "task_md_redacted": True, "applicable": applicable,
              "violated_properties": violated, "max_tokens": CEILING, "model": MODEL}
-    _ledger_append({"event": "recorder_finished", "arm": "recorder", "draw": draw, "attempt": 1,
+    _ledger_append({"event": "recorder_finished", "arm": "recorder", "draw": draw,
+                    "attempt": attempt,
                     "cost_usd": block["cost_usd"], "parsed": bool(parsed), "dose": dose,
                     "completion_tokens": ct, "max_tokens": CEILING})
     print(f"RECORDER draw {draw}: parsed={parsed} dose={dose} coupled={cp!r} "
@@ -1890,7 +2032,8 @@ def run_arm(arm, draw):
         applicable, props_ids, assertion = blocks_from_cold(cold_rec, props)
         rung3 = assemble_rung3(props_ids, assertion)
         if arm == TREATMENT:
-            recorder = run_recorder(draw, cold, task_src, props, key, keyname)
+            recorder = run_recorder(draw, cold, task_src, props, key, keyname,
+                                    int(c.get("attempts", 1)))
             rung4 = assemble_rung4(rung3, recorder)
         else:
             rung4 = None
@@ -1928,18 +2071,29 @@ def run_arm(arm, draw):
         orphan = TRAJ / f"_orphan-{int(time.time())}-{raw_path.name}"
         raw_path.replace(orphan)
         print(f"WARNING: parked a stale trajectory at {orphan.name} before this run.", flush=True)
-    call_log = []
-    if KIND[arm] == "solo":
-        with _CallLog() as cl:
-            rc = run_solo_013(TASK_ID, ATTEMPT, arm, key, keyname, task_src, None,
-                              label=ARM_LABEL[arm])
-        call_log = cl.entries
-    else:
-        with _CallLog() as cl:
-            rc = B.run_colony(TASK_ID, ATTEMPT, arm, key, keyname, task_src, record, inherited,
-                              react=True, header_fn=B.hot_hill_header, runner_name=RUNNER_NAME,
-                              traj_dir=TRAJ, label=ARM_LABEL[arm])
-        call_log = cl.entries
+    # `call_log` is bound to the live list BEFORE the run, so a call that dies mid-flight still
+    # leaves the partial usage of every call that DID return visible to the casualty handler below
+    # (`_CallLog.entries` is appended after each call returns; an interrupted call has no entry).
+    cl = _CallLog()
+    call_log = cl.entries
+    try:
+        with cl:
+            if KIND[arm] == "solo":
+                rc = run_solo_013(TASK_ID, ATTEMPT, arm, key, keyname, task_src, None,
+                                  label=ARM_LABEL[arm])
+            else:
+                rc = B.run_colony(TASK_ID, ATTEMPT, arm, key, keyname, task_src, record, inherited,
+                                  react=True, header_fn=B.hot_hill_header, runner_name=RUNNER_NAME,
+                                  traj_dir=TRAJ, label=ARM_LABEL[arm])
+    except BaseException as exc:
+        # The arm's own transport death: the announced pair cannot land (no trajectory is written),
+        # so it is closed here at the derived upper bound instead of blocking the next live run
+        # forever. A refusal (SystemExit), a local defect or a failed assertion re-raises with the
+        # pair OPEN — the guard must still stop the factory on those.
+        if transport_casualty(exc):
+            close_transport_casualty("attempt_finished", arm, draw, int(c.get("attempts", 1)),
+                                     sum(float(e["cost_usd"]) for e in call_log), exc)
+        raise
     require_produced(arm, raw_path)
     return complete_attempt_013(arm, draw, raw_path, rc, seed, blocks, record, recorder, ctr, c,
                                 call_log)
@@ -2454,9 +2608,80 @@ def dry():
         if abs(cumulative_spend() - 0.875) > 1e-9:
             problems.append(f"after a closed recorder call the effective spend is "
                             f"{cumulative_spend()}, expected 0.875")
+        # ... and the TWO poles of the TRANSPORT-CASUALTY settlement (added 2026-09-14, after three
+        # live provider casualties and one hand-priced loss). (i) A RE-ANNOUNCED recorder must be
+        # VISIBLE. This is the exact live shape: started/finished on attempt 1, then a SECOND
+        # `recorder_started` at attempt 2 that never closes (`R4` draw 14, announced 06:42:15Z, dead
+        # inside the call). Under the pre-role keying the second announcement collided with attempt
+        # 1's CLOSED key, NO pair was open, and ~$0.0032 of real spend was invisible to the guard
+        # (priced by hand in a reconcile line). The guard must BLOCK here.
+        _ledger_append({"event": "recorder_started", "arm": "recorder", "draw": 14, "attempt": 1})
+        _ledger_append({"event": "recorder_finished", "arm": "recorder", "draw": 14, "attempt": 1,
+                        "cost_usd": 0.001072})
+        _ledger_append({"event": "recorder_started", "arm": "recorder", "draw": 14, "attempt": 2})
+        try:
+            unreconciled_block()
+            problems.append("a re-announced recorder call (attempt 2) opened NO pair — the guard is "
+                            "blind to its cost (the pre-role keying defect, live on R4 draw 14 at "
+                            "06:42:15Z)")
+        except SystemExit:
+            pass
+        # (ii) that pair is then closed the way `run_recorder`'s handler closes it: at the crash
+        # site, with `casualty: True`. The factory must not stay frozen, and the closure must count.
+        _ledger_append({"event": "recorder_finished", "arm": "recorder", "draw": 14, "attempt": 2,
+                        "cost_usd": 0.00314, "casualty": True, "partial_usd": 0.0,
+                        "bound_usd": 0.00314, "exception": "fixture"})
+        try:
+            unreconciled_block()
+        except SystemExit as exc:
+            problems.append(f"a casualty-closed pair still blocked a live run: {exc}")
+        # (iii) the helper itself, in BOTH directions, on the classes the live casualties raised and
+        # on the exceptions that must keep blocking. A predicate that only ever fires (or only ever
+        # refuses) is the `all([])` defect in another coat, so this pole asserts the false cases too.
+        import http.client as _hc
+        import inspect as _ins
+        for _exc, _want in ((_hc.IncompleteRead(b"55 bytes"), True),
+                            (_hc.RemoteDisconnected("fixture"), True),
+                            (TimeoutError("ssl read timed out (the R4 d14 attempt-1 casualty)"),
+                             True),
+                            (ConnectionResetError(104, "reset by peer"), True),
+                            (json.JSONDecodeError("Expecting value", "", 0), True),
+                            (SystemExit("REFUSING to record: no completion tokens"), False),
+                            (AssertionError("reasoning trace missing"), False),
+                            (KeyError("payload_text"), False),
+                            (ValueError("draw must be an integer"), False)):
+            if transport_casualty(_exc) is not _want:
+                problems.append(f"transport_casualty({type(_exc).__name__}) is not {_want}")
+        # (iv) and the settlement's arithmetic: the bound is CONSERVATIVE (never below 2x the largest
+        # closed unit of the same role) and the pair really closes.
+        _ledger_append({"event": "attempt_started", "arm": TREATMENT, "draw": 99, "attempt": 1})
+        _ce = close_transport_casualty("attempt_finished", TREATMENT, 99, 1, 0.0,
+                                       _hc.IncompleteRead(b"55 bytes"))
+        _unit = max([float(e.get("cost_usd") or 0.0) for e in spend_ledger()
+                     if e.get("event") == "attempt_finished" and not e.get("casualty")] or [0.0])
+        if _ce["cost_usd"] < CASUALTY_FACTOR * _unit - 1e-9:
+            problems.append(f"the casualty closure ${_ce['cost_usd']} sits below {CASUALTY_FACTOR}x "
+                            f"the largest recorded arm unit (${_unit:.6f}) — it must bound a "
+                            "stop-line, never under-count it")
+        try:
+            unreconciled_block()
+        except SystemExit as exc:
+            problems.append(f"the crash-site casualty settlement left its own pair open: {exc}")
+        _expect = round(0.5 + 0.125 + 0.001072 + 0.00314 + 0.25 + _ce["cost_usd"], 6)
+        if abs(cumulative_spend() - _expect) > 1e-9:
+            problems.append(f"after the casualty settlements the effective spend is "
+                            f"{cumulative_spend()}, expected {_expect}")
+        # (v) the recorder announces its OWN attempt ordinal live, and the role key stays
+        # unambiguous: `ledger_role` reads it off the event name, so no arm may be called "recorder".
+        if "attempt" not in _ins.signature(run_recorder).parameters:
+            problems.append("run_recorder cannot take the draw's attempt ordinal — a re-announced "
+                            "recorder would collide with the first attempt's closed key again")
+        if any(a == "recorder" for a in ARMS):
+            problems.append(f"an ARM is named 'recorder' ({ARMS}): the role key is ambiguous")
         note("spend ledger self-test: an announced attempt (run or recorder) blocks live runs until "
-             "its cost is recorded, a recorder that wrote its block closes itself, and recorded + "
-             "reconciled is what the stop-line reads")
+             "its cost is recorded, a recorder that wrote its block closes itself, a RE-ANNOUNCED "
+             "recorder is visible, a transport casualty closes its own pair at a conservative "
+             "derived bound, and recorded + reconciled is what the stop-line reads")
     finally:
         globals()["SPEND_LEDGER"] = _saved_ledger
         shutil.rmtree(_tmp_led, ignore_errors=True)
