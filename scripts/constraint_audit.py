@@ -59,8 +59,11 @@ draw in flight must not be starved by the lab's own auditing. Override with --fo
 say why.
 
 CLI:
-  python3 scripts/constraint_audit.py --draws 11          # minimal, targeted
+  python3 scripts/constraint_audit.py --draws 11          # minimal, targeted (EXP-012 default)
   python3 scripts/constraint_audit.py --all               # whole corpus (verdict time)
+  python3 scripts/constraint_audit.py --all --exp EXP-013 # EXP-013's corpus, its own trace file
+  python3 scripts/constraint_audit.py --selftest          # $0.00: the table, the matchers, the guard
+  python3 scripts/constraint_audit.py --show-config       # $0.00: resolved corpus, no replay
 """
 from __future__ import annotations
 
@@ -73,14 +76,68 @@ from pathlib import Path
 
 LAB = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(LAB / "scripts"))
-EXP = LAB / "experiments" / "EXP-012"
-TRAJ = EXP / "trajectories"
-OUT = LAB / "research" / "traces" / "constraint_integration.json"
+
+# --------------------------------------------------------------------------- the corpus table ---
+# WHY THIS TABLE EXISTS (2026-09-14). This instrument was written for EXP-012, and every corpus
+# fact -- the experiment directory, the arm roster, the cold arm, the gate whose CONV_PROPERTY is
+# read, and the trace file it writes -- was a module constant. So when the operator ran `--all`
+# to satisfy EXP-013's registered companion audit, it SILENTLY audited EXP-012 and REWROTE
+# EXP-012's published reading (`research/traces/constraint_integration.json`) with a fresh
+# re-derivation that disagreed with its own committed headline. A closed experiment's evidence
+# file must never be a default target: the corpus is now NAMED, never assumed, and the writer
+# refuses a trace path that belongs to another corpus. EXP-012's row is, byte for byte, the
+# pre-table constants, so its behaviour is unchanged by construction.
+CORPORA = {
+    "EXP-012": {
+        "exp": LAB / "experiments" / "EXP-012",
+        "gate": "benchmark_gate_012.py",
+        "arms": ("A_R1", "C_single_R1", "C_react_R1"),
+        "cold": "A_cold",
+        "out": LAB / "research" / "traces" / "constraint_integration.json",
+    },
+    "EXP-013": {
+        "exp": LAB / "experiments" / "EXP-013",
+        "gate": "benchmark_gate_013.py",
+        "arms": ("C1_field", "R3", "R4"),
+        "cold": "A0_cold",
+        "out": LAB / "research" / "traces" / "constraint_integration_013.json",
+    },
+}
+DEFAULT_CORPUS = "EXP-012"
+
+
+def name_re(arms, cold) -> "re.Pattern[str]":
+    """One corpus's trajectory-name matcher, built from that corpus's own arm roster."""
+    return re.compile(r"^draw(\d+)-(" + "|".join([cold, *arms]) + r")-")
+
+
+def _bind(corpus: str) -> None:
+    """Point the module's corpus globals at `corpus`.
+
+    EXP-012 (the default) resolves to exactly the constants this module had before the table, so
+    a caller that does not name a corpus cannot see a behavioural change."""
+    cfg = CORPORA[corpus]
+    global CORPUS, EXP, TRAJ, OUT, GATE, ARMS, COLD, NAME
+    CORPUS, EXP, GATE = corpus, cfg["exp"], cfg["gate"]
+    TRAJ = EXP / "trajectories"
+    OUT = cfg["out"]
+    ARMS, COLD = cfg["arms"], cfg["cold"]
+    NAME = name_re(ARMS, COLD)
+
+
+def assert_own_out(corpus: str) -> None:
+    """Refuse to write another corpus's trace file. The 2026-09-14 trap, mechanised: the operator
+    asked for EXP-013's companion audit and the instrument overwrote EXP-012's published reading."""
+    mine = Path(CORPORA[corpus]["out"])
+    for other, cfg in CORPORA.items():
+        if other != corpus and Path(cfg["out"]) == mine:
+            raise SystemExit(f"refusing: {corpus}'s trace path {mine} is also {other}'s — this "
+                             f"run would overwrite {other}'s published reading")
+
 
 CORE_FALLBACK = "test_iii_transient_failure_still_commits_once"
-ARMS = ("A_R1", "C_single_R1", "C_react_R1")
-COLD = "A_cold"
-NAME = re.compile(r"^draw(\d+)-(A_cold|A_R1|C_single_R1|C_react_R1)-")
+CORPUS = DEFAULT_CORPUS
+_bind(DEFAULT_CORPUS)
 
 
 def core_property() -> tuple[str, str]:
@@ -94,11 +151,11 @@ def core_property() -> tuple[str, str]:
     constant out of the gate source removes the whole class of error: a rename can no
     longer make this instrument quietly disagree with the thing it is auditing.
     Parsed, not imported, so the gate is never executed as a side effect."""
-    src = (EXP / "benchmark_gate_012.py").read_text()
+    src = (EXP / GATE).read_text()
     m = re.search(r'^CONV_PROPERTY\s*=\s*["\']([^"\']+)["\']', src, re.M)
     if not m:
         return CORE_FALLBACK, "fallback (no CONV_PROPERTY found in the gate; this is a finding)"
-    return m.group(1), "frozen gate (benchmark_gate_012.py CONV_PROPERTY)"
+    return m.group(1), f"frozen gate ({GATE} CONV_PROPERTY)"
 
 
 def host_load_ok() -> tuple[bool, str, float]:
@@ -174,12 +231,131 @@ def label(baseline: dict, arm: dict, union_improved: set[str], core: str,
     return row
 
 
+# ------------------------------------------ $0.00 offline: resolved config + self-test ---
+
+def show_config() -> None:
+    """The resolved corpus, printed — no replay, no write."""
+    print(f"corpus: {CORPUS}")
+    print(f"  experiment dir : {EXP.relative_to(LAB)}")
+    print(f"  frozen gate    : {(EXP / GATE).relative_to(LAB)}")
+    print(f"  arms           : {', '.join(ARMS)}")
+    print(f"  cold arm       : {COLD}")
+    print(f"  name matcher   : {NAME.pattern}")
+    print(f"  trace file     : {OUT.relative_to(LAB)}")
+
+
+def selftest() -> int:
+    """$0.00, offline, no replay and no write: prove the corpus table and its guard do their job.
+
+    Every pole must be able to FAIL (a check that cannot fire is the `all([])` defect in another
+    coat). The poles:
+      1. the DEFAULT (EXP-012) resolution IS the pre-table constants, field for field;
+      2. EXP-013's row differs from EXP-012's in every corpus fact, its trace path included;
+      3. `assert_own_out` FIRES on a synthetic collision and stays quiet on the real table;
+      4. each corpus's matcher accepts its own real trajectory files and REJECTS the other
+         corpus's (a mislabelled run cannot silently audit the wrong store);
+      5. `core_property()` parses a real CONV_PROPERTY out of each corpus's own frozen gate.
+    """
+    problems: list[str] = []
+    pre = {"exp": LAB / "experiments" / "EXP-012",
+           "gate": "benchmark_gate_012.py",
+           "arms": ("A_R1", "C_single_R1", "C_react_R1"),
+           "cold": "A_cold",
+           "out": LAB / "research" / "traces" / "constraint_integration.json",
+           "name": r"^draw(\d+)-(A_cold|A_R1|C_single_R1|C_react_R1)-"}
+    row = CORPORA["EXP-012"]
+    for k in ("exp", "gate", "arms", "cold", "out"):
+        if row[k] != pre[k]:
+            problems.append(f"pole 1: EXP-012's {k} is {row[k]!r}, not the pre-table {pre[k]!r}")
+    if name_re(row["arms"], row["cold"]).pattern != pre["name"]:
+        problems.append(f"pole 1: EXP-012's matcher is {name_re(row['arms'], row['cold']).pattern!r}"
+                        f", not {pre['name']!r}")
+    print(f"pole 1: EXP-012 default resolution == the pre-table constants -> "
+          f"{'OK' if not problems else 'FAILED'}")
+
+    o = CORPORA["EXP-013"]
+    shared = [k for k in ("exp", "gate", "arms", "cold", "out") if o[k] == row[k]]
+    if shared:
+        problems.append(f"pole 2: EXP-013 shares {shared} with EXP-012 — a corpus fact is not switched")
+    print(f"pole 2: EXP-013 differs in every corpus fact (incl. its own trace file) -> "
+          f"{'OK' if not shared else 'FAILED'}")
+
+    saved = dict(CORPORA)
+    fired = False
+    try:
+        CORPORA["EXP-013"] = {**o, "out": row["out"]}
+        try:
+            assert_own_out("EXP-013")
+            problems.append("pole 3: the overwrite guard did NOT fire on a colliding trace path")
+        except SystemExit:
+            fired = True
+    finally:
+        CORPORA.clear()
+        CORPORA.update(saved)
+    quiet = True
+    try:
+        assert_own_out("EXP-013")
+    except SystemExit as exc:
+        quiet = False
+        problems.append(f"pole 3: the overwrite guard fired on the REAL table: {exc}")
+    print(f"pole 3: the overwrite guard fires on a collision and is quiet on the real table -> "
+          f"{'OK' if fired and quiet else 'FAILED'}")
+
+    for name, cfg in CORPORA.items():
+        files = sorted((cfg["exp"] / "trajectories").glob("draw*-*.json"))
+        rx = name_re(cfg["arms"], cfg["cold"])
+        mine = [p.name for p in files if rx.match(p.name)]
+        if not files or len(mine) != len(files):
+            problems.append(f"pole 4: {name}: the matcher accepts {len(mine)}/{len(files)} "
+                            "of its own trajectory files")
+        for other, ocfg in CORPORA.items():
+            if other == name or not files:
+                continue
+            stolen = [p.name for p in files if name_re(ocfg["arms"], ocfg["cold"]).match(p.name)]
+            if stolen:
+                problems.append(f"pole 4: {other}'s matcher claims {name}'s files: {stolen[:3]}")
+        print(f"pole 4: {name}: {len(files)} real trajectories, matcher accepts {len(mine)}, "
+              f"and no other corpus's matcher claims any -> "
+              f"{'OK' if files and len(mine) == len(files) else 'FAILED'}")
+
+    for name, cfg in CORPORA.items():
+        m = re.search(r'^CONV_PROPERTY\s*=\s*["\']([^"\']+)["\']',
+                      (cfg["exp"] / cfg["gate"]).read_text(), re.M)
+        if not m:
+            problems.append(f"pole 5: {name}: no CONV_PROPERTY in {cfg['gate']}")
+        print(f"pole 5: {name}: CONV_PROPERTY={m.group(1) if m else None} [{cfg['gate']}] -> "
+              f"{'OK' if m else 'FAILED'}")
+
+    _bind(DEFAULT_CORPUS)
+    if problems:
+        print("\nSELFTEST: PROBLEMS")
+        for p in problems:
+            print(f"  ! {p}")
+        return 1
+    print("\nSELFTEST: OK — the table names each corpus, the matchers discriminate, the overwrite "
+          "guard fires on a collision, and the default IS the pre-table constants. No replay, no "
+          "write, no frozen artifact read.")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--exp", default=DEFAULT_CORPUS, choices=sorted(CORPORA),
+                    help="which experiment's corpus to audit (default: %(default)s)")
     ap.add_argument("--draws", default="")
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--show-config", action="store_true",
+                    help="print the resolved corpus and exit ($0.00, no replay, no write)")
+    ap.add_argument("--selftest", action="store_true",
+                    help="prove the corpus table, the name matchers and the overwrite guard")
     a = ap.parse_args()
+    if a.selftest:
+        return selftest()
+    _bind(a.exp)
+    if a.show_config:
+        show_config()
+        return 0
     draws = None if a.all else {int(x) for x in a.draws.split(",") if x.strip()}
 
     ok, note, _ = host_load_ok()
@@ -192,11 +368,13 @@ def main() -> int:
 
     import diag_exp012 as D  # the gate's own replay instrument (H-4e)
 
+    assert_own_out(CORPUS)
     core, core_src = core_property()
+    print(f"corpus: {CORPUS}  ({EXP.relative_to(LAB)})   trace file: {OUT.relative_to(LAB)}")
     print(f"core property: {core}  [source: {core_src}]")
     tasks_root = EXP / "tasks"
     targets = replays_for(draws)
-    print(f"replaying {len(targets)} trajectories from EXP-012 "
+    print(f"replaying {len(targets)} trajectories from {CORPUS} "
           f"({'all draws' if draws is None else 'draws ' + a.draws})\n")
     vec: dict[tuple[int, str], dict] = {}
     meta: dict[tuple[int, str], dict] = {}
@@ -278,7 +456,7 @@ def main() -> int:
     }
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(json.dumps({"core_property": core, "core_source": core_src,
+    OUT.write_text(json.dumps({"corpus": CORPUS, "core_property": core, "core_source": core_src,
                                "rows": rows, "headline": headline}, indent=1))
 
     def cell(r: dict, k: str) -> str:
