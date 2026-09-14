@@ -1,0 +1,17 @@
+# EXP-013 flake census (N=3, read-only, $0.00)
+
+Records censused: **1** (1 stable, **0 FLAKE**), wall 19.6 s. Store untouched: **True**.
+
+H-4e field-level reproduction: a fresh replay reproduces **all six** of the record's fields on **1/1** records; **0** record(s) a fresh replay does NOT reproduce: none.
+
+| record | state | readings | recorded is a member | flaky properties | H-4e fresh match |
+|---|---|---|---|---|---|
+| R3 d6 | stable | {iii,iv} x3 | True | - | yes |
+
+## Flake events classified against the drawing's cold baseline
+
+None: no property was nondeterministic in any record at N=3.
+
+## Limit
+
+N=3 bounds a flake only coarsely: a property flipping at rate q is missed with probability (1-q)^3 (d10's measured q=0.25 -> ~42% miss). 'stable in N' is not a clean bill of health; the 8-replay history of the two known exposures is carried, not re-derived.
