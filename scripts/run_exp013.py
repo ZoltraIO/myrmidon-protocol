@@ -296,6 +296,18 @@ def ledger_totals():
             closed.add(key)
             recorded += float(e.get("cost_usd") or 0.0)
         elif ev == "recorder_finished":
+            # A recorder call is announced by `recorder_started` and CLOSED when the block is
+            # written — `run_recorder`'s own stated contract ("the call is announced in the ledger
+            # and closed when the block is written, so a recorder that dies mid-flight cannot hide
+            # money"). The closure has to land HERE as well, or every completed recorder call would
+            # leave its pair permanently "open": that is exactly what happened live on
+            # 2026-09-14T01:42Z — R4 draw 1's recorder finished and recorded its cost, and then
+            # `unreconciled_block()` refused R4 draw 2 (and every later live run), while
+            # `cumulative_spend()` refused to return a number, so the driver's phase summary wrote
+            # `spend_after_usd: NaN`. No spend number moves: the recorder's cost was already inside
+            # `recorded`; only the closure was missing. Found live; regression-pinned in `--dry`
+            # step 7 (a CLOSED recorder pair must not block).
+            closed.add(key)
             recorded += float(e.get("cost_usd") or 0.0)
         elif ev == "reconciled":
             reconciled += float(e.get("cost_usd") or 0.0)
@@ -2426,8 +2438,25 @@ def dry():
             problems.append(f"after reconciliation the effective spend is {cumulative_spend()}, "
                             "expected 0.75")
         unreconciled_block()
+        # ... and the OTHER half of the recorder's contract: a recorder call that WROTE ITS BLOCK is
+        # closed by its own `recorder_finished` line, with no reconciler involved. The live
+        # regression of 2026-09-14T01:42Z lived in exactly this gap — a finished recorder left its
+        # pair "open", so the guard refused R4 draw 2 and every later live run, and `--spend` would
+        # not return a number (the driver's phase summary wrote `spend_after_usd: NaN`). This block
+        # pins the CLOSED case so both halves are asserted together and neither can drift silently.
+        _ledger_append({"event": "recorder_started", "arm": TREATMENT, "draw": 3, "attempt": 1})
+        _ledger_append({"event": "recorder_finished", "arm": TREATMENT, "draw": 3, "attempt": 1,
+                        "cost_usd": 0.125})
+        try:
+            unreconciled_block()
+        except SystemExit as exc:
+            problems.append(f"a recorder call that wrote its block still blocked a live run: {exc}")
+        if abs(cumulative_spend() - 0.875) > 1e-9:
+            problems.append(f"after a closed recorder call the effective spend is "
+                            f"{cumulative_spend()}, expected 0.875")
         note("spend ledger self-test: an announced attempt (run or recorder) blocks live runs until "
-             "its cost is recorded, and recorded + reconciled is what the stop-line reads")
+             "its cost is recorded, a recorder that wrote its block closes itself, and recorded + "
+             "reconciled is what the stop-line reads")
     finally:
         globals()["SPEND_LEDGER"] = _saved_ledger
         shutil.rmtree(_tmp_led, ignore_errors=True)
