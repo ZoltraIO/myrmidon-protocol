@@ -53,6 +53,12 @@ Usage:
   python3 scripts/run_exp013.py --admission         # ZERO live calls: A-0 from draws 1-5
   python3 scripts/run_exp013.py --re-derive R3 2    # ZERO live calls: re-read an existing
                                                     # trajectory whose run died mid-recording
+  python3 scripts/run_exp013.py --re-read C1_field 3  # ZERO live calls: re-take the recording
+                                                    # site's reading of a run that DID render a
+                                                    # verdict (the starved reading is kept)
+  python3 scripts/run_exp013.py --retry R3 6        # LIVE, billed: a recorded retry of a
+                                                    # host-casualty run whose trajectory rendered
+                                                    # no verdict (the void is archived first)
   python3 scripts/run_exp013.py A0_cold 1           # one live run (substrate + gate + dry first)
   python3 scripts/run_exp013.py R4 1                # ...
   python3 scripts/run_exp013.py --score             # trajectories -> results.json
@@ -1320,6 +1326,24 @@ def host_starved():
     return host_load()[0] > host_load()[2]
 
 
+def interpreter_problems():
+    """The checker's own interpreter must be able to import pytest. `check/check.py` shells out to
+    pytest with its own `sys.executable`, so a runner started under a bare system python can render
+    an UNVERIFIABLE verdict after the worker calls are billed — the `R3` d6 casualty (2026-09-13)
+    carried `No module named pytest` inside its verdict tail, which is a harness casualty, not a
+    property of the arm. $0.00, no lane call, no network, read-only.
+    """
+    try:
+        proc = subprocess.run([sys.executable, "-c", "import pytest; print(pytest.__version__)"],
+                              capture_output=True, text=True, timeout=60)
+    except Exception as exc:                      # noqa: BLE001 - environment dependent
+        return [f"{type(exc).__name__}: {exc}"]
+    if proc.returncode != 0:
+        tail = (proc.stdout + proc.stderr).strip().splitlines()
+        return [tail[-1] if tail else "import pytest failed"]
+    return []
+
+
 def run_checker(workdir):
     """(exit_code, output) from the snapshot's frozen `check/check.py`, with ONE bounded retry at
     the same cap: both call sites sit AFTER the worker calls are billed, so a raised timeout there
@@ -1382,6 +1406,20 @@ def unemitted_events(traj, regions, call_log):
     return out
 
 
+def void_render(props, vec, state):
+    """(vector, was_vacuous) — §5.4: a run that rendered NO verdict records no passing property.
+
+    A `CRASHED` trajectory's replay vector is vacuous by construction: the checker named no
+    property (a `FAIL` token whose pytest was missing — the live `R3` d6 shape, 2026-09-13) or
+    rendered nothing at all. An all-true render is the single render that could ever satisfy the
+    §5.1 union bar, so a void renders all-FALSE, always. The record stays a void; the gate still
+    refuses it as a schema error, which is the conservative direction.
+    """
+    if state == "CRASHED":
+        return {p: False for p in props}, bool(any(vec.values()))
+    return dict(vec), False
+
+
 def derive_record_013(traj_path_, task_src, call_log=None, write_into=None):
     """Classify and record one run AT THE RECORDING SITE (brief sections 3.2-3.4, 5.4).
 
@@ -1397,7 +1435,11 @@ def derive_record_013(traj_path_, task_src, call_log=None, write_into=None):
     props = D.properties(task_src)
     rp = D.replay(t, task_src)
     state, token, rc = E.checker_state(t)
-    vec = rp["vector"]
+    vec, vacuous = void_render(props, rp["vector"], state)
+    if vacuous:
+        # A vacuous render may never be stored as passing evidence (amendment-005 item 2).
+        rp = dict(rp, vector=dict(vec), failing=[], failure_mode=None,
+                  failure_mode_basis="no verdict token — CRASHED/void evidence (never a FAIL)")
     if sorted(vec) != sorted(props):
         raise RuntimeError(f"{Path(traj_path_).name}: vector keys drifted from the frozen spec")
     if state == "PASS" and not all(vec.values()):
@@ -1630,6 +1672,134 @@ def re_derive(arm, draw):
     return rec["checker_exit"]
 
 
+def re_read(arm, draw):
+    """Re-take the RECORDING SITE's reading of a trajectory whose run DID render a verdict —
+    offline, $0.00, no model call, no lane key, nothing re-bought (amendment-005).
+
+    `re_derive` reconstructs a record for a trajectory that has NONE. This is its sibling for a
+    trajectory whose stored reading was destroyed by the host (a starved replay that timed out and
+    rendered no vector — the `C1_field` d3 shape). It is REFUSED for void evidence: a trajectory
+    that rendered no verdict token is re-run (`--retry`), never re-read, because a re-read cannot
+    supply a verdict the run never produced — it would invent one. The defective reading is
+    archived inside the trajectory (`record_013_defective`): a reading is evidence too, and it is
+    never deleted. No cost is added and the attempt count is untouched — no run happened.
+    """
+    p = traj_path(arm, draw)
+    if not p.exists():
+        raise SystemExit(f"REFUSING to re-read {arm} draw {draw}: no trajectory at {p.name} — "
+                         "there is no evidence to re-read.")
+    t = _read_json(p)
+    old = t.get("record_013")
+    if not old:
+        raise SystemExit(f"REFUSING to re-read {arm} draw {draw}: {p.name} carries no record — "
+                         "use --re-derive for a trajectory whose recording step never ran.")
+    if old.get("reread"):
+        raise SystemExit(f"REFUSING to re-read {arm} draw {draw}: {p.name} was already re-read at "
+                         f"{old['reread'].get('at')!r} — a reading is re-taken once, never in a loop.")
+    if old.get("checker_token") is None:
+        raise SystemExit(
+            f"REFUSING to re-read {arm} draw {draw}: the trajectory's own evidence rendered NO "
+            "verdict token (void, not a FAIL). Re-reading cannot supply a verdict the run never "
+            "produced — void evidence is re-run with --retry, never re-read.")
+    new = derive_record_013(p, frozen_task_src(), call_log=t.get("call_log") or [])
+    if new.get("checker_token") is None:
+        raise SystemExit(f"REFUSING to re-read {arm} draw {draw}: the fresh reading rendered no "
+                         "verdict either — the host is not quiet enough to read this run. Re-run "
+                         "this op when it is; nothing was written and nothing was spent.")
+    if int(new["checker_exit"]) != int(old["checker_exit"]):
+        raise SystemExit(
+            f"REFUSING to re-read {arm} draw {draw}: the fresh reading's exit "
+            f"{new['checker_exit']} disagrees with the recorded exit {old['checker_exit']} — a "
+            "re-read repairs a vector/mode a starved replay lost, it never contradicts the run's "
+            "own exit. That disagreement is a finding, not a repair: escalate it.")
+    new["reread"] = {"at": R.now_iso(), "cost_added_usd": 0.0,
+                     "why": "the recording site's replay was lost to the host; the run's own "
+                            "evidence is re-read on a quiet host",
+                     "defective_reading_kept_at": "record_013_defective"}
+    t["record_013_defective"] = old
+    t["record_013"] = new
+    _write_json(p, t)
+    ctr = counter_path(arm, draw)
+    c = _read_json(ctr) if ctr.exists() else {"arm": arm, "draw": draw, "experiment": "EXP-013",
+                                              "attempts": 1}
+    c.update({"failure_mode": new["failure_mode"], "conversion": new["conversion"],
+              "tool_calls": new["tool_calls"], "reread": dict(new["reread"])})
+    _write_json(ctr, c)
+    _ledger_append({"event": "record_reread", "arm": arm, "draw": draw,
+                    "attempt": int(c.get("attempts", 1)), "cost_usd": 0.0,
+                    "trajectory": p.name,
+                    "note": "the record is re-read OFFLINE from the run's own trajectory (the "
+                            "starved recording-site replay is kept at record_013_defective). No "
+                            "model call, no lane key, nothing re-bought."})
+    print(f"RE-READ {p.name}: state={new['checker_state']} mode={new['failure_mode']} "
+          f"failing={[q.split('_')[1] for q in new['failing_properties']] or '-'} "
+          f"replay_agrees={new['replay_agrees']} cost added=$0.000000", flush=True)
+    return 0
+
+
+def retry_arm(arm, draw):
+    """Recorded RETRY of a host-casualty run whose trajectory rendered no verdict (amendment-005).
+
+    Refused for any run that rendered a verdict: a judged run is re-read (`--re-read`), never
+    re-rolled. The void trajectory is archived OUTSIDE `trajectories/` — the store the reconciler
+    checks one-to-one — so it survives as evidence, the counter keeps its count and gains the
+    archive name, and the retry then runs through the SAME live path as a first attempt: a new
+    `attempt: 2` pair in the ledger, a new trajectory at the same draw-scoped name, the same
+    arms, budget, geometry, snapshot and ceiling. A refused retry (starved host) leaves the void
+    archived on the counter and is resumed by re-invoking this op — no double-spend.
+    """
+    p = traj_path(arm, draw)
+    ctr = counter_path(arm, draw)
+    c = (_read_json(ctr) if ctr.exists() else
+         {"arm": arm, "draw": draw, "experiment": "EXP-013", "attempts": 1})
+    prev = c.get("retry_of_void")
+    if p.exists():
+        t = _read_json(p)
+        rec = t.get("record_013") or {}
+        if rec.get("checker_token") is not None:
+            raise SystemExit(
+                f"REFUSING to retry {arm} draw {draw}: the run rendered a verdict "
+                f"({rec.get('checker_state')} / {rec.get('checker_token')}) — a judged run is "
+                "re-read with --re-read, never re-rolled. A retry is for void evidence only.")
+        archive = EXP / "voids"
+        archive.mkdir(parents=True, exist_ok=True)
+        name = f"{p.stem}__void-attempt{int(c.get('attempts', 1))}.json"
+        if (archive / name).exists():
+            raise SystemExit(f"REFUSING to retry {arm} draw {draw}: the archive slot voids/{name} "
+                             "is already occupied — this void is archived; re-invoke --retry to "
+                             "re-drive the pending attempt instead of re-archiving it.")
+        p.replace(archive / name)
+        c["retry_of_void"] = name
+        c["void_record"] = {k: rec.get(k) for k in ("checker_state", "checker_token",
+                                                    "checker_exit", "failure_mode")}
+        c["status"] = "started"
+        c["retry_pending_since"] = R.now_iso()
+        _write_json(ctr, c)
+        print(f"ARCHIVED the void: {p.name} -> voids/{name} (kept as evidence; the trajectory "
+              f"store stays one-to-one). The retry is a new attempt on the same arm/draw.")
+        prev = name
+    elif prev and (EXP / "voids" / prev).exists():
+        print(f"RESUMING the recorded retry of {arm} draw {draw} (the void is archived at "
+              f"voids/{prev}) — no trajectory at the draw name yet.")
+    else:
+        raise SystemExit(f"REFUSING to retry {arm} draw {draw}: no trajectory at {p.name} and no "
+                         "archived void on its counter — there is nothing to retry.")
+    rc = run_arm(arm, draw)
+    np = traj_path(arm, draw)
+    if np.exists():
+        nt = _read_json(np)
+        nt.setdefault("exp013", {})
+        nt["exp013"]["retry_of_void"] = prev
+        nt["exp013"]["finalized_from"] = (f"recorded retry: attempt 1's void trajectory is "
+                                          f"archived at voids/{prev}")
+        _write_json(np, nt)
+        nc = _read_json(ctr)
+        nc["retry_of_void"] = prev
+        _write_json(ctr, nc)
+    print(f"RETRY LANDED {arm} draw {draw}: rc={rc}; the void stays at voids/{prev}", flush=True)
+    return rc
+
+
 def _hill_events_present(traj_name):
     """True when this trajectory's events are already in the Hill ledger (never double-emit)."""
     fp = LAB / "hills" / "hill-v0" / "events" / "hill_events.jsonl"
@@ -1653,6 +1823,16 @@ def run_arm(arm, draw):
         raise SystemExit(f"REFUSING a live run: cumulative spend ${spent:.4f} has reached the "
                          f"pre-registered stop-line ${STOP_LINE_USD:.2f} (brief section 9). "
                          "Exceeding it needs sign-off (LAB_RULES section 9).")
+    probs = interpreter_problems()
+    if probs:
+        raise SystemExit(
+            f"REFUSING a live run: this runner's interpreter ({sys.executable}) cannot import "
+            f"pytest — {probs[0]!r}. The frozen snapshot's own `check/check.py` runs pytest with "
+            "this same interpreter, so a run started now would be billed, would render an "
+            "unverifiable verdict (the `R3` d6 casualty, 2026-09-13) and would have to be re-run "
+            "at double cost. $0.00 spent, no counter written, no ledger line, no key read. Launch "
+            "the runner and its driver with the same pytest-capable interpreter `--dry` passes "
+            "under.")
     if host_starved():
         load1, cpus, cap = host_load()
         raise SystemExit(
@@ -2165,6 +2345,18 @@ def dry():
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
+    # 3b. the interpreter preflight (the `R3` d6 casualty class, amendment-005). The frozen checker
+    #     runs pytest with the runner's own `sys.executable`, so a runner under a bare system python
+    #     must refuse a live run BEFORE the key is read, rather than bill a run it cannot verify.
+    _ip = interpreter_problems()
+    if _ip:
+        problems.append(f"this interpreter cannot run the checker's pytest ({_ip[0]!r}) — every "
+                        "live run would be refused; launch the runner under a pytest-capable "
+                        "python")
+    else:
+        note("interpreter preflight: the runner's own sys.executable imports pytest (the checker "
+             "shells out to it; a bare system python is refused before a key is read)")
+
     # 4. the replay instrument's own receipt (its self-test on EXP-012's 60)
     st = PROBES / "diag_exp013_selftest.json"
     if not st.exists():
@@ -2329,6 +2521,106 @@ def dry():
             problems.append("the forged live record was refused, but not by the replay stage")
         note(f"a forged live record (a self-consistent solve no trajectory supports): exit={rc3} — "
              "refused by the gate's own re-replay, not judged")
+
+        # 9c. the CRASHED branch of the RECORD PATH (the blind spot the fixture suite shared until
+        #     amendment-004): a trajectory whose own evidence rendered NO verdict token must record
+        #     an all-FALSE vector — never the vacuous all-true render that could satisfy a union
+        #     bar — and the gate must refuse the produced void record as a schema error (exit 3):
+        #     a void is never a verdict.
+        _t = {_p: True for _p in props_g}
+        for _state, _vec in (("CRASHED", dict(_t)), ("FAIL", dict(_t)), ("PASS", {})):
+            _got, _vac = void_render(props_g, _vec, _state)
+            if _state == "CRASHED":
+                if any(_got.values()) or not _vac:
+                    problems.append("void_render left a passing property on a CRASHED record")
+            elif _vac or _got != _vec:
+                problems.append(f"void_render altered a {_state} render")
+        note("void render rule: a CRASHED record renders all-FALSE (a FAIL/PASS render is left "
+             "exactly as the checker read it)")
+        void_path = fx / "traj" / "draw01-void-crash-trajectory.json"
+        vt = _read_json(corpus["src"](COLD_ARM, 1))
+        vt.pop("record_013", None)
+        vt["checker_marker"] = None
+        vt["checker_verdict"] = "SUMMARY: No module named pytest"
+        if isinstance(vt.get("checker"), dict):
+            vt["checker"]["verdict_marker"] = None
+        _write_json(void_path, vt)
+        vrec = derive_record_013(void_path, corpus["tasks"], call_log=vt.get("call_log") or [])
+        if vrec["checker_state"] != "CRASHED" or vrec["checker_token"] is not None:
+            problems.append(f"the void fixture did not read as a void: "
+                            f"{vrec['checker_state']}/{vrec['checker_token']!r}")
+        if any(vrec["recorded_vector"].values()) or any(vrec["replayed_vector"].values()):
+            problems.append("a void record stored a passing property (the vacuous all-true render)")
+        void_res = json.loads(json.dumps(res))
+        _vc = void_res["tasks"][TASK_ID]["draws"]["1"]["cold"][COLD_ARM]
+        for _k in REC_FIELDS:
+            _vc[_k] = vrec[_k]
+        _vc["traj"] = _file_ref(void_path, COLD_ARM, 1)
+        _pv = fx / "results_void.json"
+        _write_json(_pv, void_res)
+        _rcv, _outv = _gate_run(_pv)
+        if _rcv != 3:
+            problems.append(f"the gate judged a void record (exit {_rcv}, expected 3)")
+        note(f"CRASHED branch of the record path: a trajectory with no verdict token records an "
+             f"all-FALSE vector, and the gate refuses it (exit={_rcv}) — a void is never a verdict")
+
+        # 9d. the two repair ops (amendment-005), offline on the fixture store. What a zero-cost
+        #     battery can prove is that each op does its job on the case it exists for AND refuses
+        #     the case its sibling owns: a defective reading is re-read and repaired, a VOID record
+        #     is refused by --re-read (it is re-run, never re-read), and a judged record is refused
+        #     by --retry (it is re-read, never re-rolled).
+        _saved = {k: globals()[k] for k in ("EXP", "TRAJ", "CTR")}
+        globals()["EXP"], globals()["TRAJ"], globals()["CTR"] = fx, fx / "traj", fx / "ctr"
+        (fx / "ctr").mkdir(parents=True, exist_ok=True)
+        try:
+            with offline_ledger(fx / "spend_ledger.jsonl"):
+                def _refusal(fn, arm, draw, needle):
+                    try:
+                        fn(arm, draw)
+                    except SystemExit as exc:
+                        if needle not in str(exc):
+                            problems.append(f"repair-op refusal said {str(exc)[:70]!r}")
+                        return True
+                    return False
+
+                _j = fx / "traj" / traj_name(CONTROL, 1)
+                _write_json(_j, _read_json(corpus["src"](CONTROL, 1)))
+                _t = _read_json(_j)
+                _keys = list(_t["record_013"]["recorded_vector"])
+                _defective = dict(_t["record_013"],
+                                  recorded_vector={k: False for k in _keys},
+                                  replayed_vector={k: False for k in _keys},
+                                  failure_mode=None,
+                                  failure_mode_basis="no vector rendered (starved replay)")
+                _t["record_013"] = _defective
+                _write_json(_j, _t)
+                if re_read(CONTROL, 1) != 0:
+                    problems.append("--re-read did not return 0 on a defective reading")
+                _after = _read_json(_j)
+                _fresh_vec = D.replay(_read_json(_j), corpus["tasks"])["vector"]
+                if _after.get("record_013_defective") != _defective:
+                    problems.append("--re-read did not keep the defective reading verbatim")
+                if _after["record_013"]["recorded_vector"] != _fresh_vec:
+                    problems.append("--re-read did not repair the vector to the run's own evidence")
+                if not _refusal(re_read, CONTROL, 1, "already re-read"):
+                    problems.append("--re-read accepted a second pass over the same reading")
+                _v = _read_json(corpus["src"](COLD_ARM, 1))
+                _v["checker_marker"] = None
+                _v["checker_verdict"] = "SUMMARY: No module named pytest"
+                _v["record_013"]["checker_token"] = None
+                _write_json(fx / "traj" / traj_name(COLD_ARM, 1), _v)
+                if not _refusal(re_read, COLD_ARM, 1, "void evidence is re-run with --retry"):
+                    problems.append("--re-read accepted VOID evidence (a verdict it cannot supply)")
+                if not _refusal(retry_arm, CONTROL, 1, "never re-rolled"):
+                    problems.append("--retry accepted a judged run (it must be re-read instead)")
+                if not _refusal(retry_arm, CONTROL, 15, "nothing to retry"):
+                    problems.append("--retry accepted a draw with no run at all")
+                note("repair ops: a defective reading is re-read and repaired verbatim-preserving "
+                     "the old one; --re-read refuses void evidence; --retry refuses a judged run "
+                     "and refuses an empty draw")
+        finally:
+            for _k, _v in _saved.items():
+                globals()[_k] = _v
     finally:
         shutil.rmtree(fx, ignore_errors=True)
 
@@ -2375,6 +2667,18 @@ def main():
             raise SystemExit("usage: --re-derive <arm> <draw>  (offline, $0.00: re-reads a "
                              "trajectory the run itself wrote; never a substitute for a run)")
         return re_derive(args[1], int(args[2]))
+    if args[0] == "--re-read":
+        if len(args) != 3:
+            raise SystemExit("usage: --re-read <arm> <draw>  (offline, $0.00: re-takes the "
+                             "recording site's reading of a run that DID render a verdict; the "
+                             "defective reading is kept at record_013_defective)")
+        return re_read(args[1], int(args[2]))
+    if args[0] == "--retry":
+        if len(args) != 3:
+            raise SystemExit("usage: --retry <arm> <draw>  (LIVE, billed: a recorded retry of a "
+                             "host-casualty run whose trajectory rendered no verdict; the void is "
+                             "archived under voids/ first)")
+        return retry_arm(args[1], int(args[2]))
     if args[0] == "--spend":
         return spend_report()
     if args[0] == "--reconcile-spend":
