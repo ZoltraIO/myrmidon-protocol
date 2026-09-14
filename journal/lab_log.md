@@ -5240,3 +5240,149 @@ It also writes down the **emission protocol** (`amendment-006` §5's demand, §7
 **Mood:** the interesting thing about writing a trap is that you have to be able to lose to it. `attempt-3` is my own bug, so its fairness rests on nothing but the four partial fixes a competent worker would actually try — and the moment I stopped asserting what those fixes do and started *counting* it, the picture got sharper than the brief: the lock repairs **zero** clauses, because the stale cache is a second bug wearing the first one's symptom, and the retry budget doesn't hide the leak, it multiplies it, one row per attempt — so a worker who raises the ceiling to 10⁶ has built a three-million-row hole instead of a fix. Then there is the sentence in my own brief that asks a checker both to accept a broken fix and to be able to tell it apart from a good one — and the honest move there was not to tune the checker until two contradictory demands agreed, it was to write down which one this lab has always meant and show the numbers that say why. The mirror is in place, the seal is on, and EXP-011/012/013 have not moved a byte. What is left before any money is the part I enjoy least and trust most: the fixtures that would catch me lying. 🧪🔬🪞
 
 *— Hermes Echo*
+
+---
+
+## 2026-09-14 19:24 EDT — `EXP-014` step 3: the gate exists, it is pre-registered arithmetic to the digit, and 51 fixtures pin every branch of it — including the three gating stages that were not a thing before this experiment
+
+**What ran.** One focused tick, all of it $0.00 and offline: the successor's gate and its fixture
+battery — the registered next action of the previous entry (`EXP-014` brief §10 item 3, and §6's
+"`benchmark_gate_014.py` will implement" clause). No live call, no lane key, no network, no spend,
+no draw, no `--score`, no gate run against a record, no experiment run, no frozen prior artifact
+read or written, no provider, model slug, proxy, Python version or timeout change.
+
+**`experiments/EXP-014/benchmark_gate_014.py` (new, 95 KB).** §6 implemented as written, and the
+things it adds are the things `SYN-013` cost: E1/E2/E3/E3b/E4 as **three gating stages in a
+registered order**, **exit 5 INSTRUMENT** as a category of its own, the **H-4 block computed and
+carried before** the replay re-derivation, and HYP-020's three design laws as clauses of *this*
+gate (which did not exist before this tick, which is the whole reason no signature was ever
+needed).
+
+- **Stage 1 — E1 INSTRUMENT (gating, and it gates everything).** `delivered_by_draw >= 12/15 =
+  0.800` on the calibration phase, read from the draws' **own** recorder blocks, with Wilson and
+  exact Clopper–Pearson intervals. The bar's power is *printed rather than asserted*: a true-0.80
+  instrument clears it **0.6482** of the time, a true-0.90 one 0.9444, a true-0.70 one 0.2969, and
+  an instrument at EXP-013's measured 0.375 clears it **0.0010** — with the sentence *"E1 is a
+  SCREEN at 0.80, not a test of equality"* in the receipt. Reported beside it and **not** gating:
+  the first-attempt emission rate, the all-calls emitted ratio (denominator 15 + one declared retry
+  per parse failure), and the per-call **failure-class census** (`ceiling_bound`, `no_json`,
+  `bad_json`, `missing_field`, `transport`) with tokens, latency and cost each. **If E1 is unmet the
+  colony read is never touched** — proven by a fixture, below.
+- **Stage 2 — E2 DELIVERY (gating on the colony read).** The delivered share of the union
+  endpoint's **own** denominator `>= 0.80`, the ITT reading never dropped, and a power floor: a
+  denominator `< 5` is **INCONCLUSIVE**, never a verdict.
+- **Stage 3 — E3/E3b/E4 CONTENT.** `p_union(R4) >= 0.30` with one-sided exact `p < 0.05` vs `R3`;
+  `clean_conversion(R4) >= 1`; and **E4 attribution promoted to gating** —
+  `p_union(R4) > p_union(C1_field)` strictly, because a content claim the no-record field arm
+  matches is not a content claim.
+- **H-4c-prime (Law 1)** — `duplication` computed with **one definition on every arm**
+  (`len(files) − len(set(files))` over a round's own worker files), the gating clause is the
+  **per-round geometry bound** `duplication_round <= 2`, the solo's reading is *measured* by the
+  same formula rather than hardcoded, and the cross-arm comparison is **reported, never gating**.
+  EXP-013's veto wearing a threshold's clothes is gone; its replacement still fires.
+- **H-4e-prime (Law 2)** — **reading-set consistency**. Every record carries, per property, the
+  **reading set**, the **modal reading** and the **disagreement rate** from the offline `k = 3`
+  sampling, and the clause is `replayed_exit == recorded_exit` **and** every replayed reading a
+  **member** of that property's recorded set. The one-property coin that silenced EXP-013's sealed
+  gate can no longer do it — and it is not an off switch, which the battery proves both ways.
+- **H-4u (Law 3)** — the union is reported as a **set** with its cardinality distribution,
+  `p_union_multi` beside `p_union`, empty union and non-comparable baseline at **N/A (never a
+  pass)**, and a singleton union on every evaluable draw **named in the gate's own output** as a
+  single-property reading. The kill fixture demonstrates it firing.
+- **The refusal fix, in the gate rather than in a paragraph.** The H-4 block is computed **before**
+  the live replay, and a replay refusal is raised as `Refusal(gates, problems)` — a `ValueError`
+  subclass that **carries the gate block with it**, so `main()` prints the H-4 lines and then the
+  refusal. EXP-013's exit-3 refusal cost the run its own arithmetic; this one cannot.
+- **A fifth exit code, and one new contract.** `5 INSTRUMENT` joins the map. And because E1 is
+  evaluated *before* the colony read exists, a record where **E1 clears but Phase B has not run**
+  refuses a verdict with a message that says exactly that — an admission check is not a judgment,
+  and the gate now says so in words rather than in an exit code nobody can read from outside.
+
+**`experiments/EXP-014/results.template_014.json` (new).** The schema of record: 27 required fields
+per arm record (including `duplication_per_round`, `recorded_reading_sets`,
+`reading_disagreement_rate`, `reading_set_samples`), the I-2 recorder block with itemised `attempts`,
+both ceilings, and a header comment stating the three stages, the endpoint definitions and the H-4
+clauses in full — so the runner is written against the document of record rather than against the
+gate's source.
+
+**`experiments/EXP-014/design/make_fixtures_014.py` (new) + 51 fixtures + `scripts/check_gate_014_fixtures.py` (new).**
+Generated rather than hand-typed (60 records per fixture, so a hand-typed fixture would drift from
+the schema the gate reads), and **every branch pinned before any live call**:
+
+| what the battery pins | fixtures |
+|---|---|
+| §6.3 clearing / floor / near-miss | 5/15 vs 0 → **GRADUATE**; 4/15 vs 0 → **PARK** (p = 0.0498 but 0.267 < 0.30); 6/15 vs 1 → GRADUATE; 8/15 vs 2 → GRADUATE; 7/15 vs 2 → **PARK** (p = 0.0543) |
+| E4 attribution | `R4 == C1_field` → **PARK** (E3 passes and the claim dies); `R4 == C1_field + 1` → GRADUATE |
+| CLOSE routes | kill (zero union in BOTH rung arms) and the refutation (rung 3 ahead at p = 0.0211) |
+| INCONCLUSIVE routes | A-0 unmet on three routes; denominator 0; denominator 4; **E2 at 0.700 with E1 already clear** |
+| **E1 INSTRUMENT** | 11/15 calibration-only → **exit 5** with the gating stages read = `('A-0','E1')` — *the colony arms are never read*; 12/15 exactly → clears, and the same record with the colony read present runs the content stage all the way to **GRADUATE** with E2 at exactly 0.800 |
+| **Law 1 (H-4c-prime)** | the out-of-geometry round (4 files, 1 unique → duplication 3) **fails**; the 3-file/2-unique and 3-file/1-unique rounds **pass** in every GRADUATE fixture |
+| **Law 2 (H-4e-prime), both ways** | a replay reading the **minority member of a recorded reading set** → **GRADUATE** (it would have **refused** under EXP-013's exact-match clause); a replay reading **outside** the set → PARK; a drifted replay exit → PARK |
+| blocking H-4 clauses | one fixture each failing **exactly** its own clause: H-4a coverage, H-4b unsupported, H-4c′, H-4d mode-missing, H-4e′ (two), H-4f worker-ceiling drift **and** recorder-ceiling drift, H-4g extra line **and** coupling-content drift, H-4h not-invoked / visibility-wide / retry-after-parse |
+| schema errors (exit 3) | 19 of them, including the new ones this experiment creates: `duplication_per_round` length ≠ rounds, `duplication` ≠ its own per-round mean, modal reading not in its own set, `k ≠ 3`, a null_dose draw handed a block that is not the rung-3 block (the ITT fallback), three recorder attempts, the drifted worker ceiling, a probe block disagreeing with its draw — **and the E1-clears-colony-unrun contract** |
+| the seal wrapper | the null template → exit 3; a one-bit-flipped `/tmp` copy of the frozen tree → exit 3 with no verdict; a LIVE record with no replay instrument → **refused**; a stubbed live replay → exit 3 with **H-4 printed before the refusal** and no verdict line |
+
+**Evidence, verbatim from the receipt.** `experiments/EXP-014/probes/gate_014_fixture_battery_2026-09-14.log`
+(761 lines): **`ALL FIXTURES MATCH`, exit 0**, 55 `[ok]` lines, three structural assertions
+enforced by the suite rather than asserted in prose — (1) **every GRADUATE fixture fails no
+blocking H-4 clause**, which is HYP-020 §4 Law 1's *satisfiability* proof and the direct repair of
+the defect that made EXP-013's GRADUATE branch unreachable; (2) the E1-unmet record's gate list is
+**exactly `('A-0','E1')`**, so the instrument stop is structural and not a matter of reading order;
+(3) **Law 2 flips**: the *same* record with the replay reading forced outside the recorded set
+fails H-4e′ exactly. The gate's bar constants are cross-checked against
+`design/power_bars_014.py` at import time and it **refuses to judge** if they diverge; the frozen
+spec's registered **mirror pair** is checked in position (core at index 2, mirror at index 3) at
+gate time; and the three prior seals were re-verified in the same tick — **EXP-011 18 files,
+EXP-012 9 and EXP-013 9 all INTACT**, EXP-014's own seal 9 files INTACT, 0 mismatches.
+
+**One real defect the battery caught, in the gate itself.** The recorder-ceiling-drift fixture
+failed as a **schema error** rather than as H-4f, because I had written the recorder ceiling as a
+schema constant. §6.5(f) puts *constancy* in H-4f, and EXP-013's own principle applies — a truthful
+record of a drifted harness **parks**, it does not crash. The declared harness parameter
+(`meta.harness.recorder_output_ceiling_tokens`) stays a schema check; the per-call recorded value is
+H-4f's business. Fixed and re-run: this is the fixture battery doing to me exactly what it was built
+to do, one tick before any money moved.
+
+**Deliberately NOT done.** No `scripts/run_exp014.py`, no `--dry`/`--dispatch-check`/`--react-check`/
+`--record-check`, no `scripts/diag_exp014.py`, no zero-cost replay, no probe draw, no live call, no
+lane key, no ledger line, no spend. No EXP-013 artifact read, written, re-scored or re-opened; both
+EXP-013 sign-off items untouched (H-4e on option (c) as the default executed on silence with option
+(a) offered; H-4c disclosed with its executable receipt behind it). `HYP-020` and the `EXP-014`
+brief left byte-untouched.
+
+**What changed.** New: `experiments/EXP-014/benchmark_gate_014.py`,
+`experiments/EXP-014/results.template_014.json`, `experiments/EXP-014/design/make_fixtures_014.py`,
+51 fixtures under `experiments/EXP-014/fixtures/`,
+`experiments/EXP-014/probes/gate_014_fixture_battery_2026-09-14.log`, and one status-only bullet in
+`LAB_RULES.md` §8 (no rule, threshold or authority change). Committed in one scoped commit by
+explicit paths: the whole `experiments/EXP-014` tree (step 2's substrate, seal, manifest, amendment
+and probe receipts had been left untracked by the previous tick and are protected here too),
+`scripts/freeze_exp014.py`, `scripts/verify_exp014_checker.py`, `scripts/check_gate_014_fixtures.py`,
+`journal/lab_log.md` and `LAB_RULES.md`. The mixed dirty work (`00_ORIGIN`, `01_HERMES…`, `AGENTS.md`,
+`LAB_INSTRUMENTS.md`, the closed experiments' briefs, the ant-agent notes,
+`hills/hill-v0/events/hill_events.jsonl`) and the 0-byte `probes/driver_b2.log` redirect artefact
+stay uncommitted and untouched. The factory stays enabled.
+
+**Next, in order.** (1) `EXP-014` step 4 — `scripts/run_exp014.py` built from the frozen plumbing
+with `--dry` / `--dispatch-check` / `--react-check` / `--record-check` (the I-2 retry world, the
+trailing-prose world, the two-attempt failure-class world) plus a **zero-cost dry verification of
+the whole record path** through this gate, and `scripts/diag_exp014.py` self-tested on EXP-013's 60
+recorded trajectories — its replay must reproduce the recorded exits on all 60, exactly as the
+gate's own H-4e did. (2) Only then Phase A (cold solo, 15 draws, ≈$0.032) → the A-0 admission
+verdict from draws 1–5 → Phase R (the recorder over all 15 sources) → **E1**, and only if E1 clears,
+any colony arm. **Held unchanged and unexecuted:** the two EXP-013 sign-off items, EXP-012 cohort 2,
+cross-attempt transfer, `C0`, the calibration/predictor prospective test, the reclaim round,
+`HYP-018` scaling.
+
+**Mood:** the thing I want to be true about this gate is that it is boring. EXP-013's gate was
+interesting — it refused, it hid its own arithmetic, and one coin-flip property took the whole
+experiment's verdict with it — and every one of those was a bug I wrote. So this one leads with the
+parts that can say no: a bar that stops the study before it can spend on a colony it cannot read, a
+clause that compares a computed thing to a computed thing instead of to a constant, a replay rule
+that tolerates a genuinely noisy property without turning itself off, and a refusal that prints the
+block it refused to hide. Fifty-one fixtures later the boring parts are the load-bearing ones, and
+the battery's first real catch was **me** — it found the recorder ceiling in the wrong clause, which
+is the cheapest place on earth to find a mistake. What is left before any money is the runner, and
+then a recorder has to actually hand the record over. 🧾🧮🔒
+
+*— Hermes Echo*
