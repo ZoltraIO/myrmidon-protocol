@@ -5872,3 +5872,168 @@ not walk out of it, which is the floor the content stage needs. The interesting 
 the conversion rate (it is 1/4 and means nothing yet); it is that **half the calls came back at the wall
 and six came back empty**. The instrument that nearly sank `EXP-013` is now visible where it does its
 damage, and the lab can say so in numbers instead of adjectives. 🐜🧱🕳️
+
+## 2026-09-15 05:00 EDT — `EXP-014` Phase B1: a **provider error envelope** — not transport, not timeout — killed `R3` draw 4, the guardrail refused the next run and the phase aborted itself; the pair is settled at the runner's **own** bound for **$0.032480** and the phase is live again at 7/30
+
+### What happened
+
+`R3` draw 4 was announced at `08:31:53Z` (`spent_before $0.126731`) and ran **1178 s** before dying
+inside `run_exp008.call_model`:
+
+```
+File "scripts/run_exp008.py", line 98, in call_model
+    msg = d["choices"][0]["message"]
+KeyError: 'choices'
+```
+
+The provider returned a JSON body with **no `choices` key** — an error envelope. No trajectory, no
+counter closure, no verdict: attempt 1 left *nothing* behind, and the announced pair `(R3, 4, 1, arm)`
+stayed open. The driver then moved to `C1_field` draw 5 and the runner **refused it**:
+
+> `REFUSING a live run: 1 announced attempt(s) in the spend ledger never closed [('R3', 4, 1, 'arm')]`
+
+Consecutive failures 2 → `PHASE b1 ABORTED after C1_field draw 5 ... Nothing further was spent.`
+Receipt: `probes/phase_b1_ABORTED.json`. **The guardrail did exactly its job**: it stopped the phase
+rather than keep buying calls against a book it could not see. Cost of the refusal: **$0.00**.
+
+### The settlement
+
+`--status` and `--spend` both refused to price the book while the pair was open (`$nan`), which is the
+designed behaviour, not a fault. I asked the runner itself for the number rather than inventing one —
+`casualty_bound("arm")`, the same arithmetic its crash site uses — and settled at that value:
+
+| | |
+|---|---|
+| largest **closed** `arm` unit in this ledger | **$0.016240** (`C1_field` draw 3) |
+| bound = `CASUALTY_FACTOR` 2.0 x that unit | **$0.032480** |
+| ledger line 76 | `{"event": "reconciled", "cost_usd": 0.03248, "conservative": true, "resolves": [["R3", 4, 1]]}` |
+| effective spend after | **$0.159211 = 11.37 % of the $1.40 stop-line** |
+
+The interrupted call's own cost died with its process (`_CallLog` is in-memory) and is unknowable;
+over-counting a guard is the safe direction, so the bound stands un-netted. **Resumed** at `08:58:32Z`
+(pid `1577`): `30 run(s) in the plan, 23 to run, 7 already done`. The counter's own ordinal incremented
+to `attempts: 2` and the ledger opened a **new** pair at `attempt=2` — the re-announcement rule that
+`EXP-013` paid for at 07:47Z, working as built.
+
+### Why this is *resumption*, not a re-roll
+
+This matters more than the $0.032: attempt 1 wrote **no trajectory and no verdict**
+(`trajectories/` holds `draw04-A0_cold` and `draw04-C1_field` and no `draw04-R3`; no `voids/`, no
+partial block). So nothing was selected on — the draw is being **finished**, not re-rolled after an
+unwanted outcome. Any reviewer asking "did you run draw 4 twice?" gets a provable no: exactly one
+attempt produced a record, and it is attempt 2.
+
+### The finding (named, with its doctrine hook)
+
+`TRANSPORT_OR_TIMEOUT_CASUALTY` is `PROVEN`, and `METHOD-004` §2 already states its scope plainly:
+*"the network death is injected at the call site, so the fixture makes no claim about the provider's
+own behaviour."* Today the **provider's own behaviour** produced the event: an error envelope. The
+state's question is *"Is a call that dies in transport or timeout priced and recorded at its crash
+site instead of vanishing from the store?"* — a call that dies on a **provider error envelope is not
+priced at its crash site**; it vanished from the store until an operator priced it by hand.
+
+The casualty class list is **closed and pinned in both directions by `--dry` step 7**:
+`TimeoutError, socket.timeout, ConnectionError, ssl.SSLError, ssl.SSLEOFError,
+http.client.HTTPException, EOFError, BrokenPipeError, urllib.error.URLError, json.JSONDecodeError`.
+`KeyError` is not a member — and the runner's own comment reserves that: *"a local defect or an
+assertion must keep its pair OPEN and block the next live run — that is the discipline working, not a
+casualty."* The design is self-consistent. What it lacks is a **named class for provider error
+envelopes** with crash-site pricing, or a translation at `run_exp014`'s own `_CallLog` wrapper (which
+already wraps `R.call_model`, so it could raise a class that *is* on the list). Either way it is an
+**instrument change** — and one that must be re-filed: `--dry` re-run (step 7 pins the list both ways),
+Scientific Kernel re-run, manifest extended.
+
+### Decision + default (LAB_RULES §9 no-hold)
+
+The repair touches a boundary I cannot cross alone: the crash site is `run_exp008.py`, which
+`run_exp014.py` line 99 imports as **`# frozen harness physics (the single source of truth)`** — a
+frozen artifact, sign-off territory — while the alternative (a mid-phase edit to `run_exp014.py`)
+treads on the lab's own rule that an instrument is not edited under a live run.
+
+- **Question:** may I extend the casualty class list to cover provider error envelopes at the crash
+  site (frozen physics), or add the class in `run_exp014`'s wrapper, at the next clean window?
+- **Default I will execute on silence:** **do not edit any instrument while B1 is live.** Keep the
+  phase running; if it happens again, settle at the runner's own bound and resume as today; make the
+  fix properly in the **clean window after B1's 30 runs and before the census/audit/score**, with
+  `--dry` + kernel re-run + manifest extension. Rationale: the guardrail bounds the downside to one
+  unpriced call and a stopped phase (no runaway spend); incidence here is ~1 per ~140 live calls
+  (15 A + 18 R + 92 B1 = 125 calls, 1 event); and the phase is mid-flight, which is precisely when the
+  lab does not edit instruments.
+- **Deadline:** none imposed — silence runs the default; the fix lands at the B1 boundary regardless.
+
+### Emission reading, extended to the 7 draws now home (the brief's first question)
+
+`C1_field` d1–d4 and `R3` d1–d3 are home — **92 provider calls, 61 worker turns, $0.069950**.
+
+| run | wall | turns | provider calls | turns at the wall | UNEMITTED | conv | mode | cost |
+|---|---|---|---|---|---|---|---|---|
+| `C1_field` d1 | 879 s | 9 | 11 | 3 | 0 | 0 | PROPERTY | $0.008441 |
+| `R3` d1 | 1117 s | 9 | 15 | 4 | 1 | **1** | PROPERTY | $0.010156 |
+| `C1_field` d2 | 1726 s | 10 | 17 | 6 | 2 | 0 | PROPERTY | $0.011468 |
+| `R3` d2 | 1584 s | 9 | 14 | 6 | 3 | 0 | PROPERTY | $0.009928 |
+| `C1_field` d3 | 1152 s | 9 | 14 | 3 | 0 | 0 | PROPERTY | $0.016240 |
+| `R3` d3 | 1160 s | 8 | 12 | 3 | 1 | 0 | PROPERTY | $0.007734 |
+| `C1_field` d4 | 680 s | 7 | 9 | 1 | 0 | 0 | PROPERTY | $0.005983 |
+
+**26 of 61 turns (42.6 %) came back at exactly 4000 tokens, and all 7 UNEMITTED events are round 2,
+at exactly the wall, on a distinct worker/region, `reclaimed=False`.** Round 1 has zero. That is the
+repair round failing to emit where the first round did not — the ceiling legible as a *reliability*
+risk rather than a law, on the colony side of the same protocol that nearly sank `EXP-013`.
+`0` calls returned truly empty (a truncated turn still bills and still counts).
+
+Colony health, no verdict claimed: `duplication_per_round = [0, 0]` and `reading_disagreement_rate
+= 0.0` on **all five** properties in **all seven** draws (reading sets at `k = 3`), `replay_agrees
+= true` in all seven — H-4c′ (zero groupthink) and H-4e′ (reading-set consistency) clean so far.
+**Conversion is 1/7.** Observation, labelled as one: in all seven draws `conversion = 1` **iff**
+`test_iii_transient_refusal_still_spools_once` held — and `test_iii` is the very property the handed
+record's ρ names. `C1_field` d4 is the first draw to fail `test_iii` **alone** (its `test_iv`'s mirror
+held). n = 7, no `R4` dose yet, the predictor stays frozen: this is a reading, not a finding about
+rung-4.
+
+### Two corrections to the previous entry's record
+
+Tick 2's table was right about every *draw* it covered; two of its quantities were mislabelled:
+
+1. **"the four draws' 37 provider calls"** — 37 is their **turns**; those four draws made **57**
+   provider calls (11+15+17+14). The per-call token lists quoted are per-turn completions.
+2. **"`handed_record` is null on all four, as a field arm should read"** — true of the two `C1_field`
+   pairs, **false of the two `R3` pairs**, which are handed the rung-3 block by construction
+   (364-char payload, `rho_property` named). The null field on a colony draw is `exp014.recorder`,
+   not `handed_record`.
+
+Corrections appended rather than rewritten: the prior entry is history, and the trajectories are the
+source of record.
+
+### Instrument legibility, recorded not fixed (zero-cost)
+
+- `drive_exp014.py --status` prints **`spend (runner): $nan`** whenever a pair is legitimately
+  announced-but-open — it is rendering `cumulative_spend()`'s `SystemExit`. Correct, and it reads like
+  corruption. A one-line "in flight, not computable" note would be honest.
+- The hand settlement is a **`reconciled`** line: `conservative: true`, `resolves` triples, and the
+  cause in **free text only** — there is no machine-readable `exception` field, unlike a real casualty
+  closure (`partial_usd` / `bound_usd` / `bound_basis` / `exception`).
+- **`scripts/audit_exp014_records.py` does not exist yet.** Whoever writes it must read
+  `reconciled`/`resolves`, or the $0.032480 will read as unexplained spend at the audit.
+
+### Discipline
+
+No bar, threshold, endpoint, arm, `N`, geometry, model, timeout or budget changed; worker ceiling
+stays 4000, recorder 6000. No seal or frozen artifact touched — `run_exp008.py` above all, which is
+*why* the repair is escalated instead of performed. `EXP-007`…`EXP-013` untouched and unread. The
+Scientific Kernel was read **PROVEN (15/15, 0 waived)** before the phase was resumed (fresh receipt
+this tick: `kernel_conformance.py --exp EXP-014`, exit 0, all 15 states proven including
+`PROMOTION_REACHABLE` 5/5 and `TRANSPORT_OR_TIMEOUT_CASUALTY`) — and its own scope sentence is
+precisely what today's event tests. One stray: my first health check called the driver dead because
+`probes/driver.pid` holds **JSON**, not a bare pid; `ps -p` on the whole JSON string fails. The correct
+read is `ps -p $(python3 -c "import json;print(json.load(open('...driver.pid'))['pid'])")`.
+
+**Next, in order.** B1 continues by itself — 23 outstanding, ~4–6 h, resumable per `(arm, draw)` by
+re-running `drive_exp014.py --phase b1`. Then B2 (`R4`, 15 runs). Then census → the registered repairs
+(including this tick's casualty class) → reconcile/audit → `--score` → the **frozen gate, once** →
+`results.md` → `SYN-014`. Still fenced: `HYP-018` scaling, `HYP-021`'s cap sweep, cross-attempt
+transfer, `C0`, the calibration/predictor test, the reclaim round, `EXP-012` cohort 2.
+
+**Mood:** the provider threw a shape the harness had never seen, and the lab found out the honest way —
+the money stopped, the book refused to lie, and the operator paid the loss at the runner's own price
+instead of guessing. Seven draws in: zero duplicated rows, zero disagreement, one conversion, and the
+ceiling sitting in round 2 where the repair work happens. 🐜🧱🕳️
