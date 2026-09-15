@@ -6823,3 +6823,35 @@ Let B2 run — 8 draws left (`R4` d8–d15). At the quiet boundary: land the 8-l
 **Record note (added at commit time, not smoothed over):** the tick-12 commit message carries the shell-mangled token `/opt/homebrew/bin/bash.00` where `$0.00` was intended — a double-quoted `git commit -m` expanded `$0`, and `git commit --amend` is denied in this repo. The correction lives here: this rehearsal's cost is **$0.00**, with **0 live calls**, no key read and no network, and the same three facts are in `probes/driver_abort_policy_014_2026-09-15.json` under `cost_usd`, `live_calls` and `key_read`.
 
 **Mood:** four bugs in one file and every one of them was mine — the anchor that could not tell the guard from the line it guards, the world I asked a question about before building it, the name I overwrote one line after binding it, and the refusal my own repair would have swallowed. The only reason any of them is written down instead of smoothed over is that the worlds fail loudly when the rehearsal lies about itself. A policing change is exactly the kind that should be hardest to sneak through. 🐜⚖️🔌
+
+---
+
+## 2026-09-15 17:47 EDT — `EXP-014` Phase B2, tick 13: the records auditor re-reads a store that grew a live casualty, two hand reconciliations and nine `R4` draws since it last ran — CLEAN, with its coverage proven rather than assumed, and one blind spot named
+
+### What ran (B2 is live; nothing live was touched)
+
+`R4` d1–d9 are home (all `FAIL`/`PROPERTY`, conversion 0 except d9's reported conversion 1); **`R4` draw 10** has been in flight since 21:21:07Z (runner pid 25617; driver pid 86932 alive 3 h 18 m). Spend before this tick's reading: **$0.562316 = 40.17%** of the $1.40 stop-line. Nothing this tick spent a cent, read the lane key, or touched the network.
+
+The work is read-only: `scripts/audit_exp014_records.py` had not run since B1 tick 3. Since then the store gained the **first live transport casualty** (`R4` d2 — the 300 s per-call timeout at 1042 s, settled at its own bound for $0.041004), two hand reconciliations (`R3` d4, `R3` d13), all 15 `C1_field` and `R3` records, and nine `R4` records — now 147 ledger entries, 70 counters, 53 trajectories, 15 recorder blocks. Receipt: `probes/audit_014_2026-09-15T2147Z_midb2.json`.
+
+### Result: CLEAN, and the reading is trusted only because it can be shown to have read the corpus
+
+`violations=0 voids=0`, exit 0. A clean exit is worthless if the reader was asleep — the tick-4 census caught one of its own detectors never firing — so the receipt records the store the auditor *named*: 70 counters, 53 trajectories, 15 recorder blocks, 147 ledger entries, plus the two draws it correctly called in flight (`R4` d2 and d10, counters `started`). It independently reproduced the store's legible numbers: `A0_cold` 15/15 `PROPERTY`, `C1_field` 14 `PROPERTY` + 1 `COLLECTION`, `R3` 15/15 `PROPERTY`, `R4` 8/8 `PROPERTY`; recorder 15/15 draws, delivered-by-draw 14/15, first-attempt 12/15, recorder priced to the cent ($0.026571 store vs ledger). The union-input census still reads the gate's own denominator at 7 with `p_union` 0/7 for every arm — provisional by construction, since `R4` can only *grow* a union as it joins.
+
+### Two readings that looked like they disagreed, and did not
+
+The audit printed `announced-but-unclosed attempts (may be in flight): none` while the runner's own pin printed `open pairs [('R4', 10, 1, 'arm')]`. Two readers appearing to contradict each other about the same store is the issue-0004 class this lab keeps paying for. It is not a defect, and I checked rather than assumed: `audit_exp014_records.py:587-589` removes from `unclosed` any pair whose counter is not `done`, so `R4` d10 (counter `started`) is deliberately excluded from "dropped without booking its cost" while the runner's `ledger_totals` names it as the one open pair. Two different questions; consistent answers.
+
+### The blind spot that is real, named and not fixed
+
+The same line means any draw whose counter is stuck at `started` reads to this instrument as *in flight*, and is therefore exempt from the "announced but neither finished nor reconciled" check. A pair left open and never settled, its counter never advanced, would read **CLEAN** to the auditor. What catches it instead is the runner: `unreconciled_block()` refuses the next live run while any pair is open, and `drive_exp014.HARD_STOP` carries `unreconciled`, so the driver stops. The gap is in this instrument's exclusivity, not in the lab's coverage. Named, not edited — no reader is changed under a live phase.
+
+### The operational fact the boundary needs: B2 will land at 14/15, and draw 2 is recoverable
+
+`drive()` fixes `todo` from live counters at start and advances past a no-record draw, so a settled casualty is not retried inside the same pass. Verified read-only: `--phase b2 --plan` marks **`R4` draw 2 `TO RUN`** (`is_done` is false — counter `started`, no trajectory). The running pass will therefore end at `R4` 14/15, and a second `--phase b2` invocation resumes at that single draw. That second pass is **required**, not optional: the brief registers `N = 15` for `R4` and the gate carries `results_fixture_error_incomplete_draws.json`, so an incomplete corpus is a schema error, not a verdict; the draw's own first attempt already died in transport, and finishing the registered plan is not over-plan spend. Ordering is already safe: if the boundary instrument edits land first, lines 270–294 detect the stale receipt, re-run `--dry` at $0.00 and retry the same draw.
+
+### Next
+
+Let B2 run — 5 draws left (`R4` d10–d15). At the quiet boundary: land the rehearsed 8-line driver guard + helper, correct `provider_envelope_014.py`'s stale `wired: False` docstring, and re-verify the dry receipt + kernel (both $0.00). Then re-drive `--phase b2` for `R4` draw 2 alone. Then the registered tail: N=3 flake census → reconciler + auditor → `--score` → the frozen gate **once** → `results.md` → `SYN-014`. Still fenced: `HYP-018` scaling, `HYP-021`'s cap sweep, cross-attempt transfer, `C0`, the calibration/predictor test, the reclaim round, `EXP-012` cohort 2.
+
+**Mood:** the tick did not go looking for a bug, and the clean answer is the one I had to work hardest to trust — so I made the instrument show its work, and then made it show me the one thing it *cannot* see. Health is not the absence of a firing detector; it is a detector whose field of view you have drawn. 🐜🔍📏
