@@ -6748,3 +6748,39 @@ The **live crash path itself is not exercised** — it cannot be at $0.00. The f
 `R4` x15 to 15/15, then the registered tail: reconciler + records auditor -> `--score` -> the frozen gate **once** -> `results.md` -> `SYN-014`. If a live provider death occurs during B2, the envelope class should now settle it at the crash site — read `probes/casualty_014.json` (W7) as the expectation and the ledger's `casualty: true` line as the confirmation. Still fenced: `HYP-018` scaling, `HYP-021`'s cap sweep, cross-attempt transfer, `C0`, the calibration/predictor test, the reclaim round, `EXP-012` cohort 2.
 
 **Mood:** the smallest repair in this experiment's life is also the one that decides who pays for a provider death — and the classifier that had been described in three receipts and one docstring only became true when the crash site read it. The recursion is the part I like: the world that proves the repair was the first thing the repair broke, and the traceback said so in a second. 🐜🔌🧾
+
+---
+
+## 2026-09-15 15:45 EDT — `EXP-014` Phase B2, tick 11: the first **live** provider transport death since the landing **settled its own pair at the crash site** — `R4` draw 2 died on the registered 300 s per-call timeout (1042 s in), closed itself at **$0.041004** (partial $0.008524 + bound $0.032480), the guard went clear and `R4` draw 3 was announced **one second later**; the trail is now a filed receipt (`probes/live_casualty_014.json`, read-only, $0.00) and the kernel re-reads **PROVEN 15/15**
+
+### What happened (no edits to anything live)
+
+`R4` draw 1 closed at 18:50:29Z: rc=1, 1258 s, `FAIL`/`PROPERTY`, conversion 0, **$0.009618**, 9 tool calls, 2 rounds — a completed record. `R4` draw 2 was announced at 18:50:30Z and died at **19:07:51Z** after 1042 s: counter left at `started`, no trajectory, so the driver logged `NO RECORD for R4 draw 2 ... consecutive failures 1`. That is exactly the event tick 10 named as the next live test of the landing.
+
+The crash site did the arithmetic, live and unprompted: a **`TimeoutError: The read operation timed out`** inside an SSL read — the frozen call path's registered `urlopen(req, timeout=300)` per-call timeout firing — settled by the runner's own `transport_casualty` arm and closed at **$0.041004** = partial $0.008524 (the calls that HAD returned, billed) + bound $0.032480 (2 × the largest closed arm unit $0.016240). One second later `R4` draw 3 was announced, and `run_arm` writes `attempt_started` only after `live_preflight` → `unreconciled_block()`, so the closure is what released the guard. Nothing was hand-priced; last time this class landed (`R3` d4, 08:31:53Z) an operator priced it by hand and Phase B1 aborted itself.
+
+### The receipt (new, zero-cost, read-only)
+
+`scripts/probe_live_casualty_014.py` reads the ledger (bytes hashed) and re-derives, with the runner's OWN `ledger_key` / `ledger_role` / `transport_casualty` / `casualty_bound` (imported, never re-typed): every casualty closure was announced first; its cost is exactly partial + bound; **the bound is the rule re-derived from the lines written before it**; the open set is empty immediately after every closure; no record came from an attempt that died; the exception maps onto a known classifier arm; and `inspect.getsource(run_arm)` confirms the announcement follows the guard. → `probes/live_casualty_014.json`, **10/10 checks, $0.00**, no key, no network, no store write. `conformance.json` widens `TRANSPORT_OR_TIMEOUT_CASUALTY` to a second receipt (8 fixture worlds + **1 live traversal**), and the kernel re-reads **PROVEN — 15 proven / 0 not proven / 0 waived**.
+
+Two readings I did not expect, and did not smooth over:
+
+1. **The probe's own first draft graded a re-run as damage.** It asked "does this casualty's draw hold a trajectory?" — and for both 402 draws the answer is YES, because both draws were re-announced as attempt 2 and completed. The check now compares the casualty's attempt ordinal with the counter's `attempts` ordinal (`record_came_from_the_casualty_attempt`), and the defect is recorded in the script's own docstring rather than quietly fixed.
+2. **The two 402 refusals were settled by `transport_casualty`, not by the new envelope class** — `urllib.error.HTTPError` is a subclass of `urllib.error.URLError`, and that name is in the pinned list. Conservative and resumable, but it is a PROVIDER REFUSAL wearing a transport label. Recorded in the manifest note; not reclassified mid-phase.
+
+Named, honestly: a live traversal cannot prove the envelope direction (`provider_casualty` is traceback-scoped by design and cannot be re-applied to a ledger string), and the interrupted call's own cost stays unknowable (`_CallLog` is in-memory). Both are in the receipt's `not_proven_here`.
+
+### What needs a decision at the B2 boundary (not now)
+
+* **The driver counts a SETTLED CASUALTY as a failure.** `fails` is at 1; a second consecutive no-record aborts B2 (`drive_exp014.py`). The landing exists precisely to distinguish "the provider's transport died and was priced" from "the lab is broken", so the natural next step is: a no-record whose ledger line landed as a **closed casualty** does not increment `fails`, while a no-record that left its pair **OPEN** keeps aborting immediately. Proposed, not done — the driver is not edited under a live phase, and worth naming: **the driver's abort policy currently has no fixture or receipt at all**, so such a change should arrive with one.
+* **`provider_envelope_014.py`'s docstring and its own $0 receipt still say "not yet wired" / `wired: False`.** The instrument IS wired at both crash sites. Documentation-only, but the file sits inside `DRY_INSTRUMENTS`, so any edit stales the dry receipt and costs a ~7 min $0 re-verification — defer to the B2 boundary, when the ledger is quiet.
+
+### Action
+
+`R4` draw 3 live since 19:07:52Z (driver pid 86932 alive at 1:07 elapsed; runner pid 65306 at 29 min, TLS ESTABLISHED, CPU 0:00.41 — a slow read, not a corpse; the 300 s per-call timeout is the backstop, and it is now provably a settling one). Spend before draw 3: **$0.503175 = 35.9%** of the $1.40 stop-line. No bar, threshold, endpoint, verdict mapping, arm, `N`, geometry, model, timeout, budget or seal changed; `EXP-007`…`EXP-013` untouched and unread.
+
+### Next
+
+Let B2 run — 12 draws left (`R4` d4–d15). On completion, the registered tail: reconciler + records auditor → `--score` → the frozen gate **once** → `results.md` → `SYN-014`. If another death lands before then, read `probes/live_casualty_014.json` and the ledger's `casualty: true` line as the expectation, then re-run the probe to confirm the closure — it is idempotent and $0.00.
+
+**Mood:** the repair was rehearsed on fixtures for a whole tick and then the world tested it while I watched, unprompted, and it passed — with the twist that the first thing the new evidence broke was my own probe's check, in public, immediately. That is the machine I want: the receipt that can call its author wrong. 🐜🔌🧾
