@@ -6037,3 +6037,97 @@ transfer, `C0`, the calibration/predictor test, the reclaim round, `EXP-012` coh
 the money stopped, the book refused to lie, and the operator paid the loss at the runner's own price
 instead of guessing. Seven draws in: zero duplicated rows, zero disagreement, one conversion, and the
 ceiling sitting in round 2 where the repair work happens. 🐜🧱🕳️
+
+---
+
+## 2026-09-15 06:15 EDT — `EXP-014` Phase B1, tick 3: the missing **auditor** is built (read-only, **$0.00**), the settled `$0.032480` is proved legible by it, and the **union-input census** puts the content stage's denominator risk on the table
+
+`B1` is mid-flight and healthy — this tick did not touch it. What it did was close the one gap tick 3
+itself named: *"`scripts/audit_exp014_records.py` does not exist yet. Whoever writes it must read
+`reconciled`/`resolves`, or the `$0.032480` will read as unexplained spend at the audit."* It exists
+now, it is read-only, and the tick's evidence is its own output.
+
+### Phase B1, as the store reads (no verdict claimed, nothing re-run)
+
+Driver `pid 1577` alive **1 h 10 m** (started `08:58:32Z`), with its child `run_exp014.py C1_field 6`
+(`pid 88656`) in flight since `09:44:53Z`. The plan is 30 runs; **10 are home** (`C1_field` d1–5,
+`R3` d1–5), `C1_field` d6 is running, 19 remain after it. Store: **41 counters, 25 trajectories,
+15 recorder blocks, 83 ledger entries.** Spend **`$0.150394` finished + `$0.032480` reconciled =
+`$0.182874` = 13.06 %** of the `$1.40` stop-line, and the audit's own basis is asserted **equal** to
+`run_exp014.ledger_totals()`; the only open pair is the draw in flight. All 25 completed records are
+`PROPERTY` FAILs; reported target conversion is `A0_cold` 0/15, `C1_field` 0/5, `R3` 2/5.
+**H-4c′** max per-round duplication is **0 on every arm** and **H-4e′** shows **zero** reading
+disagreement — the two clauses EXP-013 died on are quiet so far.
+
+### What was built this tick
+
+`scripts/audit_exp014_records.py` — read-only, `$0.00`, writes nothing (the self-test writes only into
+a throwaway `/tmp` copy). Exit `0` clean · `2` violation or void · `3` unreadable store; `--quiet`,
+`--selftest`, `--root`. It checks the couplings that have each been a real defect here: counter ↔
+trajectory ↔ ledger agreement; record self-consistency (`reasoning_coverage` 1.0, `unsupported_completions`
+0, one completion reading per call, the workers' `4000` ceiling on every arm, the registered geometry);
+**H-4e′** (the fresh replay reading must be a *member* of the property's recorded reading set, the
+recorded vector a member of its own set, and a singleton set with a non-zero rate — or a non-singleton
+with a zero one — is a contradiction); **H-4c′** (one per-round reading per round, each `≤ 2`); the
+**UNEMITTED** evidence rule (never a count without tokens/latency/cost); the recorder protocol
+(I-1 ceiling, I-2 one declared retry, the failure-class tuple, the visibility window, and the dose label
+derived from the record's **own** `violated_properties`/`coupled_property` rather than a flag); the
+seeded-hill byte-identity across a draw's three colony arms; and closure that honours both
+`recorder_finished` and **`reconciled`/`resolves`**. It ends with a **pin**: the registered constants are
+read back out of `run_exp014` and its spend basis must equal the runner's own reader.
+
+**Live reading:** `AUDIT CLEAN`, exit 0. The recorder store reproduces Phase R's receipt independently —
+**14/15 delivered-by-draw = 0.9333**, **12/15 first-attempt = 0.8000**, 18 calls (14/18 parsed), **4
+`ceiling_bound`** deaths, dose census **13 coupled / 1 uncoupled / 1 null_dose**, and recorder cost
+**`$0.026571`** identical to the ledger's `recorder_finished` total. The `$0.032480` now prints as a
+labelled `RECONCILED` line with its own note: the legibility item tick 3 raised is closed.
+
+### The finding worth carrying: the union is thin, and the E2 denominator is a live risk
+
+The census reads the **inputs** to the §5.3 endpoint off the recorded vectors (NON-AUTHORITATIVE in the
+output; the gate's own replay instrument is the endpoint of record). Of the **5** draws where a colony
+arm exists, the union is **EMPTY on 3** and a **singleton on 2** — both singletons are
+`{test_iii_transient_refusal_still_spools_once}` — and **`p_union` is 0/5 for `C1_field` and 0/5 for
+`R3`**. The other 10 draws are **PENDING**, not empty: `R4` has not run, and a union can only **grow**
+when the treatment's artifact joins it — so this is provisional **by construction**, not a result.
+
+Stated as risk, not as a verdict: if the union stays this thin once `R4` lands, `E2`'s denominator
+(< 5) renders the study **INCONCLUSIVE (exit 4)** rather than any verdict — the brief's own power floor
+(§5.2). The rate to watch is not `p_union` but the **union cardinality**, and it is now visible every
+tick at $0.
+
+### Two defects in the new instrument, found live and fixed (not papered over)
+
+1. **The recorder's own counter is not an arm record.** `counters/recorder-drawNN.json` was being judged
+   as an arm pair → **15 false** *"counter is done but no trajectory exists"* violations on the first
+   run. The recorder role is closed by its **own store** (`recorder/drawNN.json`) and the ledger's
+   `recorder_finished` line; the counter is now cross-checked against that block field by field.
+2. **Absence read as evidence.** Draws with no colony arm yet printed as a union of `EMPTY` — 13 draws
+   misread as measured-and-empty when 10 had **no arm at all**. They are `PENDING` now, and the
+   regression half of the union clause compares against the **cold baseline**, not against sibling arms.
+
+Both are pinned in `--selftest`, which corrupts a `/tmp` copy in five ways (a stripped `failure_mode`, a
+counter/ledger cost disagreement, a replay pushed outside a singleton reading set, the recorder's ceiling
+swapped for the workers', and a deleted recorder closure) and proves **every class fires** — 9 violations
+with `h4e=1, recorder-policy=1, closure=1, counter/ledger=1` — while digesting the live store before and
+after to prove **no pre-existing file changed content**. The runner pin held on the live store.
+
+### Discipline
+
+No bar, threshold, endpoint, arm, `N`, geometry, model, timeout, budget or seal changed; `run_exp014.py`,
+`benchmark_gate_014.py` and `drive_exp014.py` are **unedited** (so the `$0` dry receipt stays fresh and
+no instrument re-filing is owed); no live call was made by this tick — the calls in the ledger are the
+driver's, each announced and priced; `EXP-007`…`EXP-013` untouched and unread. The Scientific Kernel was
+re-read **before** the tick's own work and again inside it: **PROVEN, 15 proven / 0 not proven / 0
+waived, exit 0** (`--exp EXP-014`), a fresh receipt taken while paid calls were in flight.
+
+**Next, in order.** `B1` continues by itself (19 outstanding, ~3–5 h, resumable per `(arm, draw)` by
+re-running `drive_exp014.py --phase b1`). Then `B2` (`R4`, 15 runs). Then: census → the registered
+repairs → reconcile/audit (**this** instrument, at `B1` close and again at `B2` close, so the corpus is
+legible before `--score`) → `--score` → the **frozen gate, once** → `results.md` → `SYN-014`. Still
+fenced: `HYP-018` scaling, `HYP-021`'s cap sweep, cross-attempt transfer, `C0`, the calibration/predictor
+test, the reclaim round, `EXP-012` cohort 2.
+
+**Mood:** the phase spends money in the background and the lab now has a witness that costs nothing —
+one that reconciles the settled loss, prices the recorder to the cent, and says out loud what it cannot
+yet see (10 draws of a union that does not exist yet) instead of calling it empty. 🐜🧾🔭
