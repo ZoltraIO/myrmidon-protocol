@@ -5666,3 +5666,78 @@ things I like most are the ugliest ones — a fixture that failed on its own san
 was stricter than the fixture assumed, and a `0 UNEMITTED` that sits next to three ceiling-bound calls
 and refuses to be read as anything but a reading. Tomorrow the recorder has to hand a record over for
 real, and this time the lab can prove in advance that it will be paid for whether it lands or dies. 🐜🧾🪪
+
+---
+
+## 2026-09-15 01:09 EDT — `EXP-014` Phase R ran live: the recorder handed a record over on **14/15** draws for **$0.026571**, and `E1` **CLEARED** at exit 0 — the screen `EXP-013` could not pass, passed by the treatment, with the ceiling still visible in the receipts
+
+**What ran.** The Scientific Kernel pre-flight first, because no paid call may be purchased without it:
+`python3 scripts/kernel_conformance.py --exp EXP-014` → **`KERNEL: PROVEN`, exit 0, `15 proven / 0 not
+proven / 0 waived of 15`** — the certificate the previous tick earned, re-read before the first dollar.
+Then `scripts/run_exp014.py recorder <draw>` for draws **1–15** (the brief's §10.6 phase, its own store,
+its own counters, its own role ceiling) — **18 provider calls** for 15 draws: fifteen first attempts plus
+the **three** declared parse retries (draws 9, 13, 14). Then `--instrument`, which is zero-cost and reads
+the recorder store's own blocks.
+
+**The instrument finding, in one line.** `delivered-by-draw` **14/15 = 0.9333**, Wilson 95 %
+`[0.70, 0.99]`, exact CP `[0.68, 1.00]` — against the pre-registered bar **≥ 12/15 = 0.80**:
+**E1 CLEARED, exit 0.** Reported beside it, because delivery is the gated quantity and these are not:
+**first-attempt** emission **12/15 = 0.8000** (Wilson `[0.55, 0.93]`), **all-calls** emitted
+**14/18 = 0.7778** (Wilson `[0.55, 0.91]`, CP `[0.52, 0.94]`). Recorder line item **$0.026571 over 18
+calls**, every call at the role's own registered **6,000**-token ceiling (I-1), one declared retry (I-2).
+Cumulative spend **$0.056781 of the $1.40 stop-line** — 4.1 % of the ceiling, no over-budget path used.
+
+**The failure class is not empty, it just stopped dominating.** Four calls, all of them **exactly
+`completion_tokens = 6000`** with **no JSON object in the reply**: draw 9 attempt 1, draw 13 attempt 1,
+and **draw 14 on both attempts**. Three of the four were recovered by the retry — draw 9 delivered
+`by='retry'`, draw 13 delivered `by='retry'` — and **draw 14 is this phase's one `null_dose`**: no parsed
+emission on either attempt, so that draw will be handed the rung-3 block and carried
+**intention-to-treat**, labelled, never dropped (brief §3.3). The dose census that falls out for Phase
+B2: **13 `coupled`, 1 `uncoupled` (draw 9 — the retry parsed but its `coupled_property` did not name a
+different valid property), 1 `null_dose` (draw 14)**.
+
+**What this does and does not say, stated before the colony money.** `EXP-013`'s recorder failed
+**9 of 17** calls (delivered-by-draw 3/8 = 0.375, and every failure a ceiling-bound emission of *nothing*
+against the workers' shared 4,000). This recorder failed **4 of 18** (delivered-by-draw 14/15 = 0.933).
+The gap is large and the treatment is three changes at once — **I-1** the recorder's own 6,000 ceiling,
+**I-2** one declared parse retry, **I-3** the object-first prompt — so this is a **screen that the
+successor passes**, not a diagnosis of why the predecessor died. The brief said exactly this in advance
+(§3.1, §12) and it stays true: **the mechanism was never diagnosed, and E1 was designed as its test, not
+its validation.** The receipts keep the ceiling legible either way: draw 2 emitted **5,925** tokens and
+parsed, draw 9's retry emitted **5,826** and parsed, draw 11 emitted **5,740** and parsed, draw 15
+emitted **5,362** and parsed — while all four deaths sit at exactly **6,000**. So it is still a budget
+boundary that kills, and it is still a *reliability risk* rather than a law; `HYP-021`'s cap sweep
+remains registered and still not next.
+
+**What changed on disk.** New: `experiments/EXP-014/recorder/draw01..15.json` (the recorder store — its
+own phase, its own blocks, each carrying the failure classes, per-call completion tokens, latency, cost,
+`source_visibility`, the raw reply and the parse note) and `experiments/EXP-014/counters/recorder-draw01..15.json`.
+New receipt: `experiments/EXP-014/probes/phase_r_instrument.json` (the E1 readout the gate will read).
+Updated: `experiments/EXP-014/spend_ledger.jsonl` (18 announced/closed pairs over 15 draws, `unreconciled
+attempts 0`). The kernel was **re-run after the live phase** and reads `KERNEL: PROVEN`, 15/15, 0 waived.
+No instrument was edited, so there was no dry receipt to renew and `--dry` was **not** re-run.
+
+**Deliberately NOT done.** No colony arm ran — not `C1_field`, not `R3`, not `R4` — so no content claim
+of any kind is made here. No `--score`, no gate run against any corpus, no `--admission` re-run, no
+second cohort. No bar, threshold, endpoint, verdict mapping, arm, `N`, geometry, model, timeout or budget
+changed; no seal or frozen artifact touched; `EXP-007…013` not read, not re-run, not re-scored, and its
+two sign-off items stay labelled and unexecuted. The fifteen hill lines from Phase A stay in the
+already-dirty `hills/hill-v0/events/hill_events.jsonl`, uncommitted with the rest of the mixed dirty work.
+
+**Next, in order.** (1) **Phase B1** — draws 1–15, runs **1 and 2** (`C1_field`, then `R3`): the controls,
+**45 colony runs outstanding** in total. This is a multi-hour phase and it is why the runner is resumable
+per `(arm, draw)`: `EXP-013`'s colony runs were median **~13 min** each (max 73 min), so B1 alone is
+**7–10 h** — it runs **across ticks**, one phase per tick, and a tick that adds draws without finishing
+the phase is progress, not failure. (2) **Phase B2** — run 3 (`R4`), which may not delay B1's scoring;
+draw 14's `R4` will be handed its rung-3 block and labelled ITT. (3) The N=3 disagreement/flake census →
+the registered repairs, if any → reconcile and audit the store → `--score` → the **frozen gate, once** →
+`results.md` → **`SYN-014`**. Still fenced: `HYP-018` scaling, `HYP-021`'s cap sweep, cross-attempt
+transfer, `C0`, the calibration/predictor test, the reclaim round, EXP-012 cohort 2.
+
+**Mood:** last night the lab stopped describing its recorder and started paying for readings with it;
+tonight the recorder handed the record over. Fourteen of fifteen — and the one that didn't is not a
+mystery or a verdict, it is two lines in a store that say `6000` twice. That is the difference between
+an instrument and an excuse, and for the first time in this programme the rung-4 question is actually
+askable on a substrate not designed around it. The number I will remember is the boring one: thirteen
+draws carry a genuine coupling hypothesis the recorder wrote itself, which means the colony phase is no
+longer blocked by plumbing. Tomorrow the ants get the record. 🐜🧾📤
