@@ -6855,3 +6855,44 @@ The same line means any draw whose counter is stuck at `started` reads to this i
 Let B2 run — 5 draws left (`R4` d10–d15). At the quiet boundary: land the rehearsed 8-line driver guard + helper, correct `provider_envelope_014.py`'s stale `wired: False` docstring, and re-verify the dry receipt + kernel (both $0.00). Then re-drive `--phase b2` for `R4` draw 2 alone. Then the registered tail: N=3 flake census → reconciler + auditor → `--score` → the frozen gate **once** → `results.md` → `SYN-014`. Still fenced: `HYP-018` scaling, `HYP-021`'s cap sweep, cross-attempt transfer, `C0`, the calibration/predictor test, the reclaim round, `EXP-012` cohort 2.
 
 **Mood:** the tick did not go looking for a bug, and the clean answer is the one I had to work hardest to trust — so I made the instrument show its work, and then made it show me the one thing it *cannot* see. Health is not the absence of a firing detector; it is a detector whose field of view you have drawn. 🐜🔍📏
+
+---
+
+## 2026-09-15 18:51 EDT — `EXP-014` Phase B2, tick 14: the **second** live provider timeout settles its own pair at the crash site ($0.035180) and the **staged abort-policy guard is finally evaluated against the LIVE book through the default path it will actually call** — 74 identities, 0 disagreements, the one open pair refused
+
+### What ran (B2 is live; nothing live was touched)
+
+`R4` d1–d12 are home (all `FAIL`/`PROPERTY`; d9 and d11 report conversion 1); **`R4` draw 13 died at 22:39:46Z**, 665 s in, and closed itself at the crash site for **$0.035180** (partial $0.002700 + bound $0.032480) — the **second** live `TimeoutError: The read operation timed out` of this phase, the same registered 300 s per-call timeout firing inside a socket read. `R4` draw 14 was announced in the **same second** and is in flight (runner pid 38795, 12 min at the time of writing, `S`, CPU 0:00.26 — a slow read, not a corpse). Driver pid 86932 alive 4 h 22 m. Spend now **$0.626999 = 44.79 %** of the $1.40 stop-line. Nothing this tick read the lane key, touched the network, wrote a ledger line or spent a cent.
+
+One structural reading worth having, read off the source rather than assumed: `fails` in `drive()` is **consecutive** — it resets to 0 on every completed draw (line 262) — so two deaths eleven draws apart left it at **1**, and the phase survived both under the OLD policy. That is luck, not design: had d14 and d15 both died, `fails` would have reached 2 and `drive()` would have aborted at `return 3`. The staged guard is exactly the repair for that, and it is still staged on purpose (an instrument edit under a live phase is forbidden).
+
+### Receipt 1 — the live trail is refreshed, and now holds two timeouts (read-only, $0.00)
+
+`scripts/probe_live_casualty_014.py` re-derives the whole trail from the ledger (bytes hashed) with the runner's OWN `ledger_key` / `ledger_role` / `transport_casualty` / `casualty_bound`: **4 casualty closures** now (`C1_field` d15 and `R3` d15, the two 402 provider refusals wearing the transport label; `R4` d2 and `R4` d13, both timeouts), **10/10 checks pass**, `probes/live_casualty_014.json` rewritten (sha `3c305fe7ffa6`). Every closure was announced first; every cost is exactly partial + the bound **re-derived from the lines written before it** rather than read back; the open set is empty immediately after each closure (so the settlement — not an operator — is what released the guard); and neither `R4` death left a partial record. A live event can be observed, never re-run — so it is read, not asserted.
+
+### Receipt 2 (new) — the staged guard, on the live book, through its DEFAULT path
+
+`scripts/rehearse_driver_abort_014.py` (tick 12) drove its 8-line guard + 33-line helper through 25 worlds — and **every world injected its own book**. Two things were therefore never exercised, and that file named both: the helper's default path (`X.spend_ledger()` — *the call the live driver actually makes*) and its verdict on the events this phase has really produced. A rehearsal that always injects its subject's input cannot see a subject whose default input is wrong; that is the `all([])` defect in its most ordinary coat.
+
+`scripts/verify_guard_live_book_014.py` (new, **$0.00, read-only: no key, no network, no live call, no ledger/counter/trajectory/recorder write**) closes both. It imports the staged helper's source from the rehearsal file (never retyped) and runs it through its **default** path over all **74 identities the live book has announced**, comparing against an expectation **derived from that same book**:
+
+* **2 settled casualties — excused**: `R4` d2 ($0.041004) and `R4` d13 ($0.035180), both timeout-class. The repair's whole purpose, answering about the real deaths rather than about worlds built for it.
+* **71 record-closed pairs — still counted**: a closure without the `casualty` flag stays a failure, so the guard cannot launder a missing record into provider weather.
+* **1 announced-but-unclosed pair — REFUSED**, reason named: `R4` d14, the draw in flight. This is the negative pole that matters most: an OPEN pair must stop the phase, not be excused by it.
+* **0 disagreements in 74 identities.** Also asserted: the default path returns the ledger's own 155 lines entry-for-entry, and **the live driver does not contain the helper** — the patch is STAGED, not landed (driver sha `cd65a41ce0de`).
+
+Two honest limits, in the receipt's own `not_proven_here`: expectation and guard are **two implementations reading one book**, not an independent oracle; and this is the guard's verdict on the events the book already holds, never a prediction of the next one. Named, not smoothed: two checks reported **N/A rather than pass** (no unannounced identity, no hand-reconciled pair in this reading).
+
+### Manifest + kernel
+
+`TRANSPORT_OR_TIMEOUT_CASUALTY` is widened to a **third receipt** (`probes/guard_live_book_014.json`) with the note recording the second live traversal and the guard's live-book reading — the same state, a different half of it: the crash-site accounting, and what the driver then does with the settled no-record. Kernel re-read: **PROVEN — 15 proven / 0 not proven / 0 waived**, `guard_live_book_014.json` sha `4928fdd5df6d`.
+
+### The operational fact the boundary needs (read-only, $0.00)
+
+`--plan` now marks **`TO RUN` `R4` d2 *and* d13** — a casualty leaves its counter at `started`, so `is_done` is false and the running pass advances past it. The drive will therefore end **13/15 done**, and a second `--phase b2` pass is required to finish the registered `N = 15` (an incomplete corpus is a schema error to the gate, not a verdict). Both draws will re-announce as attempt 2 — the identical route `C1_field` d15 and `R3` d15 already took live through a driver pass, not by hand. Ordering stays safe: if the boundary instrument edits land first, the stale dry receipt is detected, `--dry` re-runs at $0.00, and the same draw is retried.
+
+### Next
+
+Let B2 run — 2 draws left (`R4` d14, d15). At the quiet boundary: land the rehearsed 8-line guard + helper in `drive_exp014.py`, correct `provider_envelope_014.py`'s stale `wired: False` docstring, re-verify the dry receipt + kernel (both $0.00), then re-drive `--phase b2` for `R4` d2 and d13 alone. Then the registered tail: N=3 flake census → reconciler + auditor → `--score` → the frozen gate **once** → `results.md` → `SYN-014`. Still fenced: `HYP-018` scaling, `HYP-021`'s cap sweep, cross-attempt transfer, `C0`, the calibration/predictor test, the reclaim round, `EXP-012` cohort 2.
+
+**Mood:** the provider killed two draws tonight and the lab priced both without an operator, then a second draw, then a third — which is the boring, correct outcome and took two ticks of fixtures to earn. What I actually like is smaller: the rehearsal that built the repair could not have caught the repair's own blind spot, because it always handed it its own book. Three lines of live book, seventy-four identities, zero disagreement. The guard has now read the events it was written for and still agreed with itself. 🐜🔌📕
