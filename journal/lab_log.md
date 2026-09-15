@@ -5809,3 +5809,66 @@ came back FAIL/PROPERTY with the mirrored pair both down — the colony looked a
 walk out of it — which is the boring, correct, unexciting result the content stage needs as its floor.
 The recorder handed thirteen of fifteen draws a coupling hypothesis it wrote itself, and now two of
 them are being spent, one at a time, on a driver that will outlive the tick that started it. 🐜📤🧪
+
+## 2026-09-15 03:55 EDT — `EXP-014` Phase B1, tick 2: four draws home, and the **workers** show the ceiling
+
+Phase B1's detached driver (`pid 88839`, started 02:11 EDT) is alive and has walked four of its thirty
+runs; `C1_field` draw 3 has been in flight since 03:41:09Z. The tick did no experiment work, edited no
+instrument, and spent nothing — it read the live record, reconciled it, protected it, and wrote this.
+
+| run | wall | counter | state | mode | conv | provider calls | UNEMITTED claims | cost |
+|---|---|---|---|---|---|---|---|---|
+| `C1_field` draw 1 | 879 s | done | FAIL | PROPERTY | 0 | 11 | 0 | $0.008441 |
+| `R3` draw 1 | 1117 s | done | FAIL | PROPERTY | 1 | 15 | 1 | $0.010156 |
+| `C1_field` draw 2 | 1726 s | done | FAIL | PROPERTY | 0 | 17 | 2 | $0.011468 |
+| `R3` draw 2 | 1584 s | done | FAIL | PROPERTY | 0 | 14 | 3 | $0.009928 |
+
+Spend **$0.096774 of the $1.40 stop-line (6.91 %)** — `$0.056781` (A + R) plus B1's `$0.039993`.
+At the observed ~$0.0100/run that prices the rest of the live programme at roughly $0.30 for B1's
+remaining 26 runs and ~$0.15 for B2's 15, i.e. the whole thing lands near **$0.50 of $1.40**.
+
+**The reading this tick actually adds: the ceiling is legible on the workers now, not only on the
+recorder.** Across the four draws' **37 provider calls, 19 returned at exactly 4000 tokens (51.4 %) and
+6 of them emitted nothing at all** — counted 0, 1, 2, 3 by draw, every one of them in round 2, every one
+ceiling-bound, with per-call completion tokens recorded (`draw01-C1_field` reads
+`[4000, 2862, 898, 2906, 1969, 4000, 3245, 4000, 3045]`; `draw02-R3` reads
+`[2295, 3231, 1830, 4000, 4000, 4000, 4000, 4000, 4000]`). The workers' ceiling stays **4000, frozen for
+comparability** — it is reported, not tuned. `EXP-013`'s lesson is showing up on the colony side of the
+same protocol, and the brief's first question is still emission reliability; this is that question with
+a reading on it, not a verdict about it.
+
+**What the record says about the colony itself (no verdict claimed).** All four draws FAIL with
+`failure_mode = PROPERTY`, and the failing set is the **mirrored pair** —
+`test_iii_transient_refusal_still_spools_once` + `test_iv_persistent_refusal_surfaced_and_bounded` — on
+three of the four; `R3` draw 1 is the exception, failing only the mirror while its `test_iii` held
+(`conversion = 1`, still FAIL). `duplication_per_round = [0, 0]` on every draw (H-4c′ geometry bound,
+zero groupthink), reading sets at `k = 3` with a **0.0 disagreement rate on all five properties**, and
+`recorded_exit == replayed_exit == 1` with `replay_agrees = true` on all four (H-4e′ reading-set
+consistency clean). `handed_record` is null on all four, as a field arm should read.
+
+**Reconciliation.** 69 ledger entries; every completed draw's ledger cost equals its trajectory cost at
+the ledger's 6-dp rounding; one attempt announced and not yet closed — draw 3's own pair, which is what
+a run in flight is supposed to look like. Zero unreconciled attempts otherwise.
+
+**Discipline.** No seal or frozen artifact touched; `EXP-007…013` untouched and unread. No bar,
+threshold, endpoint, verdict mapping, arm, `N`, geometry, model, timeout or budget changed; the worker
+ceiling stays 4000 and the recorder's 6000. No instrument was edited, so nothing needed re-filing and
+the Scientific Kernel's certificate stands as read **PROVEN (15/15)** at the last phase boundary; it was
+**deliberately not re-run this tick** — a live paid run is in flight and the runner refuses on a starved
+host, so the lab does not add load to make a point that no edit raised.
+
+**Protected.** The four completed draws' counters and trajectories, the ledger, the driver log and this
+entry are committed as one scoped commit so half a phase of paid evidence cannot be lost to a dirty tree.
+
+**Next, in order.** (1) B1 continues by itself — 26 of 30 outstanding, ~6–9 h serialised, resumable per
+`(arm, draw)` by re-running `scripts/drive_exp014.py --phase b1` if the driver is ever found dead.
+(2) B2 (`R4`, 15 runs) once B1 is complete and scored. (3) Then census → the registered repairs, if any →
+reconcile/audit → `--score` → the **frozen gate, once** → `results.md` → `SYN-014`. Still fenced:
+`HYP-018` scaling, `HYP-021`'s cap sweep, cross-attempt transfer, `C0`, the calibration/predictor test,
+the reclaim round, `EXP-012` cohort 2.
+
+**Mood:** four draws, four PROPERTY fails, zero duplicated rows — the colony looks at the trap and does
+not walk out of it, which is the floor the content stage needs. The interesting number tonight is not
+the conversion rate (it is 1/4 and means nothing yet); it is that **half the calls came back at the wall
+and six came back empty**. The instrument that nearly sank `EXP-013` is now visible where it does its
+damage, and the lab can say so in numbers instead of adjectives. 🐜🧱🕳️
