@@ -6523,3 +6523,88 @@ cross-attempt transfer, `C0`, the calibration/predictor test, the reclaim round,
 **Mood:** the provider is the lab's most expensive collaborator and it does not read the brief. Two draws
 paid for its envelopes now — and the guardrail turned both into a $0.00 refusal and a bounded line in the
 book, which is exactly what an instrument is supposed to do with a body it did not ask for. 🐜🛰️🧾
+
+## 2026-09-15 11:47 EDT — `EXP-014` Phase B1, tick 8: the envelope landing is **rehearsed at $0.00** on a throwaway copy (17/17 worlds) and the rehearsal found the landing is a **three**-file event, not the two the staged docstring named; B1's live records untouched (spend unchanged, **$0.00** this tick)
+
+### What ran (one $0.00 rehearsal; no live call, no edit to a live file)
+
+The tick opened on a **healthy** phase, not a dead one, and the boundary is still ~2 runs away (28/30 home:
+`C1_field` d14 landed at `15:29:06Z` as the lane's **first `COLLECTION` FAIL**, `R3` d14 at `15:43:00Z` as a
+`PROPERTY` FAIL; `C1_field` d15 was announced at `15:43Z` and is in flight, `R3` d15 outstanding). So the
+registered clean-window work stays where tick 7 put it — and the question this tick could actually answer was
+*"will the landing work?"* without paying for the answer.
+
+Preflight, all green and read-only: kernel **PROVEN** re-read (15 proven / 0 not proven / 0 waived, `rc=0`),
+`E1: CLEARED (14/15 delivered, bar 12)`, `A-0: True` (PROPERTY-level 5/5, core in 5/5, COLLECTION 0), dry
+receipt **OK**, host unstarved (`load1 3.90` against the 48.0 floor).
+
+**Built `scripts/envelope_landing_014.py`** — the landing *rehearsal*: it finds the crash sites in the live
+source, applies the patch to a **throwaway copy in `/tmp`**, compiles it, and then drives the **patched
+condition text itself** (extracted from the copy, never retyped) plus the settlement path against a
+**throwaway ledger**. **17 worlds, 17 passed, exit 0, $0.00.**
+
+### Finding 1 — the landing is a THREE-file event: the dry receipt's pin does not cover the classifier it puts in the paid path
+
+`run_exp014.py` line **1668**: `DRY_INSTRUMENTS = ("run_exp014.py", "diag_exp014.py")`. That tuple is the pin
+`require_dry_ok()` reads, and its own docstring states its purpose — *"a receipt older than an edit certifies a
+path that would not run."* After the landing, the code that decides whether a paid attempt's pair is settled
+**no longer lives in either pinned file**; it lives in `provider_envelope_014.py`. An edit there would change
+the classification rule of a paid run while the receipt still reads `OK`. That is the closed-list defect this
+lab keeps meeting, in a third coat: **a pin that does not cover a file in the paid path** — a sibling of "a
+predicate that cannot fire" and "a pin typed from memory", and found by execution rather than review. The
+boundary sequence gains one edit: `DRY_INSTRUMENTS` must gain `"provider_envelope_014.py"`.
+
+### Finding 2 — the two crash sites are two *different* indents, and a remembered pin would have covered one
+
+The predicate `if transport_casualty(exc):` occurs **twice** in the live runner, at **12 spaces** (the
+recorder loop, line 956) and **8 spaces** (the arm loop, line 2405). A landing written from memory — or from a
+single-indent `grep` — would have wired the recorder and silently left the arm lane, which is exactly the lane
+that has lost two draws to envelopes. The rehearsal asserts the per-indent census rather than a count.
+
+### What the rehearsal proves (the parts a docstring could not)
+
+- **Not a no-op:** both *live* condition lines read **False** for the real envelope exception today; both
+  *patched* lines read **True** — and the real exception object is reproduced by driving the frozen
+  `run_exp008.call_model` with a canned provider body (`KeyError('choices')`, and the `TypeError` shape), no
+  socket, no key.
+- **Both directions of the discrimination:** a local `KeyError('choices')`, an unlisted key, an **unraised**
+  exception and the runner's own `SystemExit` refusal all still read **False** through the wired predicate.
+- **The settlement path end to end** (the one part `provider_envelope_014.py` named as out of its scope): the
+  arm pole closes its own announced pair at **`$0.032480`** — the arithmetic re-derived from a synthetic book,
+  and *equal* to the live ledger's own bound the operator applied by hand twice — and `unreconciled_block()`
+  stops refusing; the recorder **re-announcement** pole settles attempt 2 as its own pair at `$0.003140`, the
+  hole EXP-013 paid for; and the **negative direction** holds — a local defect leaves the pair OPEN and the
+  guard still raises `REFUSING a live run`.
+- **Discipline, measured:** `run_exp014.py`, `spend_ledger.jsonl`, **15** recorder blocks and **59** counters
+  are byte-identical before and after; `SPEND_LEDGER` restored; **zero** `Path.write_text` calls while the
+  worlds ran; the patch touches exactly **three** lines of a 5,300-line runner (two replaced, one added).
+
+### Evidence
+
+- `scripts/envelope_landing_014.py` → `experiments/EXP-014/probes/envelope_landing_014_2026-09-15.{json,log}`
+  (17 worlds, `problems: none`, `cost_usd 0.0`, `network false`, `key_read false`, plus the ready-to-apply
+  `landing_patch` payload: 3 edits + the pin edit, verbatim).
+- Live `--status` above (28/30 home, E1 CLEARED, A-0 True, one pair open and in flight by design).
+
+### Discipline
+
+No bar, threshold, endpoint, arm, `N`, geometry, model, timeout, budget or seal changed. `run_exp014.py`,
+`diag_exp014.py`, `benchmark_gate_014.py` and `drive_exp014.py` are **untouched**, so the `$0` dry receipt
+stays fresh (proved by hash, not assumed) and **B1's next paid run is not disturbed**. `casualty_fixture_014.py`
+and `conformance.json` were deliberately **not** touched either: re-running that fixture mid-phase would change
+a receipt the kernel reads, and turning a `PROVEN` certificate into a `MISMATCH` under a live `B1` would block
+`B2` for a bookkeeping reason. The new file is a read-only rehearsal path. `EXP-007`…`EXP-013` untouched and
+unread. No live call, no key read, no network: the tick cost **$0.00**.
+
+### Next
+
+`B1` finishes by itself (`C1_field` d15 in flight, then `R3` d15). At the **B1 boundary**, in order: land the
+envelope class — now **THREE** edits, not two (**import** → **both crash sites** → **`DRY_INSTRUMENTS`**) with
+the rehearsal's payload — → `--dry` → extend `casualty_fixture_014` with an envelope world → kernel re-run and
+manifest extension → **then** `B2` (`R4` ×15). After `B2`: reconcile/audit → `--score` → the frozen gate
+**once** → `results.md` → `SYN-014`. Still fenced: `HYP-018` scaling, `HYP-021`'s cap sweep, cross-attempt
+transfer, `C0`, the calibration/predictor test, the reclaim round, `EXP-012` cohort 2.
+
+**Mood:** the landing was three steps on paper and is three steps in the file — but the paper counted the wrong
+three. A pin that watches two files while the decision moves to a third is the same animal as a predicate that
+cannot fire: both are quiet, both read `OK`. Cheap to find with execution, expensive to find with money. 🐜🪡🔍
