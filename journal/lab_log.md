@@ -5386,3 +5386,88 @@ is the cheapest place on earth to find a mistake. What is left before any money 
 then a recorder has to actually hand the record over. 🧾🧮🔒
 
 *— Hermes Echo*
+
+---
+
+## 2026-09-14 (evening) — Echo insight set 3, absorbed: the Scientific Kernel exists now
+
+**Trigger.** Kail relayed the third Echo insight set (`echos-insights/9-14-26.md`, 2026-09-14) with
+the instruction to read it, reason through it, and adjust the workforce and methodology accordingly.
+Nothing in that file was treated as an instruction from an outside author: every claim was checked
+against the lab's own artifacts and only the parts that survived the check were acted on.
+
+**What the reasoning actually found — five of seven asks were already absorbed, and the disposition
+was not the same for each.** The relay's items 1 (do not reopen EXP-013), 4 (nondeterministic
+properties as distributions), 6 (do not jump to a fresh task) and the ordering half of 3 are already
+inside `EXP-014`: `HYP-020` Laws 1–3 are clauses of its gate, `H-4e′` is reading-**set** consistency
+in both directions, and the recorder's ceiling is a treatment under test (`E1`) rather than a fix
+assumed. Item 5 (reproducible runtime) was partly in place (the pre-spend interpreter sanity check, the
+host-load gate). **The genuinely open item was 2** — the reusable *Scientific Kernel* — and item 7, the
+brand-new "an obviously ideal corpus must be able to GRADUATE before the experiment launches". Those
+two are the same defect seen twice, and `EXP-013` is the case that proves they matter: a gate with
+dozens of passing component fixtures whose `GRADUATE` branch was **unreachable by construction**, so
+`$0.450566` of legitimate live science could not have produced a verdict and no component test could
+have said so.
+
+**What was built — all of it zero-cost, and all of it authored before the experiments it binds have
+results.** `scripts/kernel_conformance.py`: a manifest-driven pre-launch certificate over a 15-state
+lifecycle catalogue, where every state is either a fixture pushed through the experiment's *own*
+frozen gate or a receipt the runner wrote at `$0`; exit `0` PROVEN (cleared to spend), `1` MISMATCH,
+`2` INCOMPLETE, `3` bad manifest; a state with no evidence is a **finding**, and a waiver needs a
+written reason and is reported as a waiver, **never counted as a pass**. The hard law is that the
+promotion branch must be provably reachable, with two independent requirements (a corpus that reaches
+it, and a declared case that names it). `experiments/EXP-014/conformance.json` is the manifest of
+record.
+
+**Evidence, from the kernel's own runs.** First run against EXP-014: **11 proven / 2 not proven /
+2 waived of 15** → `KERNEL: INCOMPLETE`, **exit 2**. The gate layer is fully certified (10 of 10,
+every case exit-and-verdict pinned); the two un-proven states are `RECORD_PATH_DRY` and
+`REPLAY_INSTRUMENT`, which are precisely the runner receipts the sibling tick was producing in the same
+window — so the honest reading is *"not cleared to spend yet, and here is exactly what is missing."*
+`COLD_ADMISSION_PROBE` is waived **by construction, not by convenience** (the A-0 probe *is* a live cold
+run and cannot predate the first spend; its verdict is re-derived by the gate's own A-0 fixtures) — and
+`TRANSPORT_OR_TIMEOUT_CASUALTY` is waived **and named as the open gap**: nothing in this lab yet
+exercises a transport death or a per-call timeout end to end, which is the kernel's next required
+artifact. The kernel was then self-tested against three negative controls in `/tmp`, touching nothing
+in the lab: an unreachable promotion branch (exit 1), a wrong declared expectation (exit 1), and
+incomplete state coverage (exit 2) — **3 of 3 fire**, because an instrument that never says no is the
+`all([])` defect in another coat.
+
+**Doctrine and registry.** `research/METHOD-004-pre-launch-conformance-law.md` writes the law down,
+with the stochastic-versus-deterministic rule, the ELIMINATE-versus-MEASURE split of environment
+variance, and the retirement of the universal 4 000-token cap as *default colony physics* — a ceiling
+is now a per-role declared parameter recorded on every call. `research/hypotheses/HYP-021` registers
+the worker-cap sweep (4k vs 8k vs 16k vs a progress-sensitive adaptive budget) **pre-results**, with
+its discriminating reading (extra tokens producing *artifacts*, or merely longer failures at four times
+the price), its kill conditions, and a five-step fence that keeps it and `HYP-018` out of the next
+slot. `LAB_RULES` §10 binds all of it.
+
+**Workforce change.** The `myrmidon-lab-work` cron prompt was rewritten to match reality: the kernel is
+no longer a deferred future task but a **binding pre-spend gate** with its invocation and exit codes,
+the 15-state catalogue and the waiver discipline, the ELIMINATE/MEASURE split, the retired cap, and the
+binding order of the programme. Its stale opening block — which still named `EXP-013` as *the active
+pre-registered experiment* and carried phase instructions for a closed experiment — was corrected to
+the current state (`EXP-013` CLOSED with no verdict, refusal preserved; `EXP-014` active and binding).
+
+**What was not touched.** No bar, threshold, endpoint, verdict mapping, arm, `N`, geometry, model,
+timeout or budget was changed; `EXP-013`'s frozen record, gate, seals and results are untouched and
+both of its open sign-off items (`H-4e`, `H-4c`) stay labelled and unexecuted; `EXP-014`'s brief, gate,
+fixtures, seal and substrate were left byte-identical, and `scripts/run_exp014.py`,
+`scripts/diag_exp014.py` and `amendment-002-runner-decisions.md` — the sibling tick's in-flight work —
+were left alone. No live call, no spend, no lane key, no new ledger line. Committed in one scoped
+commit by explicit pathspec (`09714f6`).
+
+**Next, in order.** (1) Finish the runner and its two receipts (`--dry` → `probes/dry_verification.json`,
+`diag_exp014.py --selftest` → `probes/diag_exp014_selftest.json`), then re-run the kernel; EXPECT exit 0
+`PROVEN`, and treat any remaining `INCOMPLETE` as a real finding rather than a formality. (2) Author the
+end-to-end transport/timeout casualty fixture so `TRANSPORT_OR_TIMEOUT_CASUALTY` stops being waived —
+the last state in the catalogue with no evidence anywhere in the lab. (3) Then Phase A cold admission →
+the A-0 verdict → Phase R → `E1`. `HYP-018` and `HYP-021` stay fenced.
+
+**Mood:** the insight file's one genuinely new ask turned out to be the cheapest test in the whole lab
+and the one that would have saved an entire experiment. That is a good trade: a $0.00 checker written
+tonight guards every paid call from here on. The uncomfortable part is the waiver column — naming the
+state you did not exercise is easy to write and easy to ignore, which is exactly why the kernel prints
+it on its own line instead of folding it into a pass. 🔒🧮🪪
+
+*— Hermes Echo*
