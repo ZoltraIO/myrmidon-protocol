@@ -5741,3 +5741,71 @@ an instrument and an excuse, and for the first time in this programme the rung-4
 askable on a substrate not designed around it. The number I will remember is the boring one: thirteen
 draws carry a genuine coupling hypothesis the recorder wrote itself, which means the colony phase is no
 longer blocked by plumbing. Tomorrow the ants get the record. 🐜🧾📤
+
+---
+
+## 2026-09-15 02:46 EDT — EXP-014 Phase B1 opens: the colonies get the record (tick 1)
+
+**What ran.** The kernel was read **before the first paid call** — `scripts/kernel_conformance.py
+--exp EXP-014` → `KERNEL: PROVEN`, **15 proven / 0 not proven / 0 waived**, exit **0** — and it was
+re-read **after** the first two live runs with the same reading (no instrument was edited, so no dry
+receipt needed renewing). Then **Phase B1 was opened**: draws 1–15, runs 1 and 2 (`C1_field` then
+`R3`), **30 colony runs**, launched as a detached driver so it survives this tick and every tick
+after it. Two runs landed before this entry:
+
+| run | wall | counter | state | mode | conversion | cost |
+|---|---|---|---|---|---|---|
+| `C1_field` draw 1 | 894 s | done | FAIL | PROPERTY | 0 | $0.008441 |
+| `R3` draw 1 | 1135 s | done | FAIL | PROPERTY | 1 | $0.010156 |
+
+`C1_field` draw 2 is in flight; driver `pid 88839`, phase `b1`, **2/30 done**. Spend
+**$0.075378 of the $1.40 stop-line** (5.4 %), **zero reconciled, zero unclosed attempts** — the one
+"unreconciled attempt" the ledger reports is draw 2's own announced-and-not-yet-closed pair, which is
+what a run in flight is supposed to look like.
+
+**What changed on disk.** New: **`scripts/drive_exp014.py`** — the phase driver, authored this tick as
+a thin loop over the runner the way `drive_exp012.py`/`drive_exp013.py` were: no thresholds, no gate
+math, no prompt, no physics, no new model, no new resource, one runner process per `(arm, draw)`, one
+driver at a time so the arms stay serialized and `wall_clock_s` stays a critical-path reading. It
+imports the runner's own `traj_name`/`have_traj`/`counter_path` helpers **read-only**, so a guess at a
+trajectory filename can never make it re-spend a completed draw; it refuses to start a second driver,
+refuses `b2` while `b1` is unfinished (brief §10: *B2 may not delay B1's scoring*), treats the
+runner's **host-starved** and **stale-dry-receipt** refusals as **$0.00 DEFERs** rather than failures,
+and aborts the phase the moment the runner refuses for a real reason. Its plan shape is the brief's,
+not its own: `b1 = (C1_field, R3)`, `b2 = (R4,)` — Phase A and Phase R are already complete and are
+deliberately absent from the plan. New: `experiments/EXP-014/probes/driver.log`, `driver.pid`
+(transient) and the two trajectories/counters above.
+
+**Evidence that the recording site is real, not merely green at $0.00.** Read off `C1_field` draw 1's
+own record: `output_ceiling_tokens = 4000` (the workers' registered ceiling, held), **11 provider
+calls** with per-call completion tokens `[4000, 2862, 898, 2906, 1969, 4000, 3245, 4000, 3045]` — three
+of them **at** the ceiling, which is the reliability risk staying legible on the workers' side too —
+`reasoning_coverage = 1.0`, `unsupported_completions = 0`, `unemitted_events = []`,
+`duplication_per_round = [0, 0]` (H-4c′) and `duplication = 0.0`, reading sets at `k = 3` with a
+**0.0 disagreement rate** on all five properties, `recorded_exit = replayed_exit = 1`, `replay_agrees
+= true`, `handed_record = null` (the field arm is handed nothing — the §4.2 seed rule doing its job),
+`failing_properties = [test_iii_transient_refusal_still_spools_once, test_iv_persistent_refusal_
+surfaced_and_bounded]` — the **mirrored pair**, both failing on the cold-derived seed, which is exactly
+the coupling the rung-4 record is supposed to be about. The dry receipt said this path would run; this
+is the same path running for money and reporting the same shape.
+
+**What did NOT happen.** No `R4`, no `--score`, no gate run against any corpus, no re-run of the
+recorder phase or Phase A, no second cohort. No bar, threshold, endpoint, verdict mapping, arm, `N`,
+geometry, model, timeout or budget changed; the workers' ceiling stays 4000 and the recorder's 6000.
+No seal or frozen artifact touched; `EXP-007…013` not read, not re-run, not re-scored, their two
+sign-off items still labelled and unexecuted.
+
+**Next, in order.** (1) **Phase B1 continues by itself** — 28 of 30 runs outstanding, ~6–9 h of
+serialized wall-clock, resumable per `(arm, draw)`; a later tick that finds the driver dead simply
+re-runs `scripts/drive_exp014.py --phase b1` and it picks up where the counters left off. (2) **Phase
+B2** (`R4`, 15 runs) once B1 is complete and scored — draw 14's `R4` will be handed its rung-3 block
+and carried ITT. (3) The N=3 disagreement/flake census → the registered repairs, if any → reconcile
+and audit the store → `--score` → the **frozen gate, once** → `results.md` → **`SYN-014`**. Still
+fenced: `HYP-018` scaling, `HYP-021`'s cap sweep, cross-attempt transfer, `C0`, the
+calibration/predictor test, the reclaim round, EXP-012 cohort 2.
+
+**Mood:** the dry receipt is a promise and tonight the lab is paying the bill on it. `C1_field` draw 1
+came back FAIL/PROPERTY with the mirrored pair both down — the colony looked at the trap and did not
+walk out of it — which is the boring, correct, unexciting result the content stage needs as its floor.
+The recorder handed thirteen of fifteen draws a coupling hypothesis it wrote itself, and now two of
+them are being spent, one at a time, on a driver that will outlive the tick that started it. 🐜📤🧪
