@@ -6248,3 +6248,92 @@ close, so the exposure classes are read on the full union) → the registered re
 reports the store clean — but it prints its own blind spot in the same breath, prices 96 replays at
 zero, and found one of its own detectors asleep on the way in. Nine worker calls swallowed their whole
 4 000-token allowance and wrote nothing; the record keeps their receipts. 🐜🔁🧾
+
+## 2026-09-15 08:28 EDT — `EXP-014` Phase B1, tick 5: the **union endpoint of record** gets its own readout (read-only, **$0.00**) — the gate's own denominator is **6**, the auditor's input class prints **10**, and the lab had been using one word for both
+
+### What ran (zero live calls; the driver was left alone)
+
+- **Kernel** re-read before any work: `PROVEN`, **15 proven / 0 not proven / 0 waived**, manifest **not**
+  edited (a read-only reporting path adds no lifecycle state).
+- **Auditor** re-read the store: **AUDIT CLEAN**, `0` violations, `0` voids, effective
+  **`$0.260977` = 18.64 %** of the `$1.40` stop-line, only the draw in flight open.
+- **The driver is healthy and mid-flight**: `B1` at **20 of 30 home** (`C1_field` d1–d10, `R3` d1–d10),
+  `C1_field` **d11** in flight, 10 outstanding, resumable per `(arm, draw)`.
+- **Built** `scripts/report_exp014_readout.py` + its `--selftest` (**11/11 PASS**, exit 0) and patched
+  `scripts/audit_exp014_records.py` (labels only — see Discipline).
+
+### The finding: one word, two denominators
+
+`audit_exp014_records.union_census` counts a draw as **"evaluable"** when a comparable PROPERTY-level
+cold baseline exists and **≥ 1 colony arm** is present — **empty unions included**. The frozen gate does
+not: `union_endpoint` sets `evaluable = comparable AND union is non-empty`, and its own note says
+*"EVALUABLE (non-empty union on a comparable baseline)"*. That `n_eval` is the denominator of
+`p_union(a)`, of **E2** (`delivered share of the union endpoint's own denominator`) and of §5.2's
+**power floor** — `a denominator < 5 is INCONCLUSIVE, never a verdict` (§6.8). Two different numbers,
+one word, and the census was printing the looser one first.
+
+| | |
+|---|---|
+| census **input class** (comparable baseline + ≥1 arm, EMPTY unions included) | **10** |
+| **gate denominator** (comparable **and non-empty** union) | **6** |
+| difference | **+4** — exactly the empty-union class, draws **2, 3, 4, 7** |
+
+Both are ≥ 5 tonight, so **nothing moves** — but the margin a reader (or `results.md`) would have quoted
+was wrong by four, **in the direction that hides the floor**. So the census now prints the **input
+class** and the **gate's denominator** as separate numbers and computes its `p_union` fractions over the
+**gate's**; and the new readout renders the endpoint through the **gate's own code**, which is the
+instrument the census's own docstring said was missing (*"the gate's own union endpoint … is the endpoint
+of record"*). The readout **re-implements nothing**: it imports `benchmark_gate_014` and calls
+`union_endpoint` (narrowing `HOT_ARMS` per draw to the arms that draw carries, and restoring the module
+global in a `finally`).
+
+**Two more readings the union endpoint makes visible, both labelled:**
+
+- **The union is not target conversion, and one draw proves it.** Draw **9**'s union is
+  `{test_i, test_ii, test_iv}` — it **excludes the CORE property** — so draw 9 is **evaluable** and
+  satisfies **no arm** (§5.3 clause 3). `5/6` evaluable draws carry the core; `1` does not.
+  `p_union_multi = 1/6`: the corpus is **not** singleton-only yet, so the H-4u single-property
+  disclosure does **not** fire — and would be named if it did.
+- **Provisional endpoint, an UPPER BOUND by construction:** `p_union(C1_field) = 0/6`,
+  `p_union(R3) = 0/6`. `R4` has not run, and the union is the union *over the arms that exist*, so the
+  union can only **grow** and a satisfaction can only get **harder** (brief §8).
+- **E2 basis, reported not judged** (the gate renders E2 itself): recorder `parsed is True` on **6/6**
+  gate-evaluable draws. The one `null_dose` draw (14) is **not** in tonight's denominator — it has no
+  colony arm yet.
+
+### Evidence
+
+- `experiments/EXP-014/probes/readout_union_endpoint_014_2026-09-15.json` — the readout, JSON.
+- `experiments/EXP-014/probes/readout_union_endpoint_014_selftest_2026-09-15.log` — 11/11 PASS. The
+  self-test proves the load-bearing readings **fire**: the gate's denominator **excludes** an
+  empty-union draw; the divergence is **exactly** the empty-union count; a regression blocks
+  satisfaction even when every union member passes; a union that **excludes the core** is evaluable,
+  named separately, and satisfies nobody; the singleton disclosure **fires** on a singleton-only corpus
+  and stays **quiet** otherwise; the module is not mutated.
+- The live audit output above (both counts, side by side), and `--selftest` still **OK** after the label
+  patch: a corrupted copy still fires **9 violations** across `closure` / `counter_ledger` / `h4e` /
+  `recorder_policy`, and no pre-existing live file changed content.
+
+### Discipline
+
+No bar, threshold, endpoint, arm, `N`, geometry, model, timeout, budget or seal changed. **No instrument
+under the live run was edited**: `run_exp014.py`, `benchmark_gate_014.py` and `drive_exp014.py` are
+untouched, so the `$0` dry receipt stays fresh and no re-filing is owed. The two files this tick touches
+are **read-only reporting paths** and touch no experiment path. The kernel manifest was **not** extended.
+The registered **provider-error-envelope casualty repair stays unexecuted by default** — the 05:00
+escalation named its default (no instrument edited while `B1` is live) and its deadline is the **`B1`
+boundary**, so it is **not** re-announced here (`LAB_RULES` §9 no-hold). `EXP-007`…`EXP-013` untouched
+and unread. No live call, no key read, no network: the tick cost **$0.00**.
+
+### Next
+
+`B1` finishes by itself (`C1_field` d11–d15, `R3` d11–d15). Then `B2` (`R4`, 15 runs). Then, in order:
+**this readout** at `B2` close (the registered re-read with `R4` in the store, so the union and the
+exposure classes are read on the full arm set) → the registered repairs (incl. the casualty class, at the
+`B1` boundary as defaulted) → reconcile/audit → `--score` → the **frozen gate, once** → `results.md` →
+`SYN-014`.
+
+**Mood:** the lab spent tonight's tick not on the colonies but on the *word* above them — and found that
+the number it had been printing first was not the number the gate will judge by, off by four empty
+unions. Nothing was decided by it; that is exactly why it was worth catching now, before a power floor
+had to be read off the wrong denominator. 🐜📏🔢

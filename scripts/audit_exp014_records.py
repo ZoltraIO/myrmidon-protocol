@@ -733,12 +733,18 @@ def audit(counters, trajs, recorder, ledger, verbose=True, pin_runner=True):
           + (", ".join(f"{k}={v}" for k, v in sorted(rec["classes"].items())) or "none"))
     print(f"    recorder cost ${rec['cost']:.6f} (store) vs ${rec['ledger_cost']:.6f} (ledger's own "
           f"recorder_finished lines)")
+    gate_eval = evaluable - empty   # the gate's denominator: comparable AND NON-EMPTY union
     print("  UNION-INPUT CENSUS (NON-AUTHORITATIVE — read from the recorded vectors; the gate's own "
           "union endpoint, computed with its own replay instrument, is the endpoint of record):")
-    print(f"    draws with a comparable PROPERTY-level cold baseline, a colony arm present and "
-          f"evaluable: {evaluable}   PENDING (cold baseline comparable, no colony arm yet): "
-          f"{pending}   N/A (no comparable baseline): "
+    print(f"    INPUT CLASS (comparable PROPERTY-level cold baseline + >=1 colony arm present; "
+          f"EMPTY unions INCLUDED): {evaluable}   PENDING (cold baseline comparable, no colony arm "
+          f"yet): {pending}   N/A (no comparable baseline): "
           f"{sum(1 for _d, u, a, _cv in rows if a is None and str(u).startswith('N/A'))}")
+    print(f"    of those, EMPTY UNION (N/A, never a pass): {empty}  =>  the GATE's own denominator "
+          f"(comparable AND NON-EMPTY union) is {gate_eval}. §5.2's power floor (`a denominator < 5 "
+          f"is INCONCLUSIVE, never a verdict`) and this experiment's E2/E3 denominators read THAT "
+          f"number, never the input class; `scripts/report_exp014_readout.py` renders it through "
+          f"the gate's own code.")
     print(f"    union cardinality distribution: "
           + (", ".join(f"|U|={k}: {v}" for k, v in sorted(card.items())) or "none")
           + f"   (empty union — N/A, never a pass: {empty})"
@@ -748,8 +754,8 @@ def audit(counters, trajs, recorder, ledger, verbose=True, pin_runner=True):
           f"artifact joins it; this reading is provisional by construction.")
     for a in HOT_ARMS:
         if by_arm.get(a):
-            print(f"    p_union[{a}] = {sat[a]}/{evaluable}" if evaluable
-                  else f"    p_union[{a}] = N/A (no evaluable draw yet)")
+            print(f"    p_union[{a}] = {sat[a]}/{gate_eval}  (over the GATE's denominator)"
+                  if gate_eval else f"    p_union[{a}] = N/A (no evaluable draw yet)")
     for draw, u, arms, cold_vec in rows:
         if arms is None:
             print(f"    draw {draw}: {u}")
