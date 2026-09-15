@@ -24,6 +24,12 @@ resumable), through the REAL `run_recorder` and the REAL `run_arm` of `scripts/r
   W5  worker arm (`C1_field`), TRANSPORT death, in throwaway stores -> pair closed at the crash
       site, NO trajectory written, the counter left resumable
   W6  worker arm, NEGATIVE direction (AssertionError) -> pair OPEN
+  W7  recorder, PROVIDER-ERROR-ENVELOPE death (a body with no `choices`, raised inside the frozen
+      `call_model` with `urlopen` stubbed) -> pair CLOSED at its derived bound and the guard no
+      longer refuses: the live event of 2026-09-15 08:31:53Z (`R3` draw 4), priced by hand then
+      because it vanished instead of settling
+  W8  NEGATIVE direction for that class: the SAME class and the SAME key raised OUTSIDE the frozen
+      call site -> pair OPEN, guard refuses (the repair discriminates, it is not a widened net)
 
 HYGIENE. $0.00, no key read, no network, no provider call: the model call is replaced by a function
 that raises the named exception class, exactly as the runner's own `--record-check` replaces it with
@@ -53,6 +59,7 @@ sys.path.insert(0, str(LAB / "scripts"))
 
 import run_exp012 as B       # noqa: E402  frozen colony producer (store redirection)
 import run_exp014 as R14     # noqa: E402  the runner under test (the real functions, not copies)
+import provider_envelope_014 as PE  # noqa: E402  the provider-error-envelope casualty class
 
 EXP = R14.EXP
 PROBES = R14.PROBES
@@ -107,6 +114,59 @@ def scripted(replies):
         st["i"] += 1
         return (replies[min(i, len(replies) - 1)], "stub reasoning",
                 {"cost": 0.0005, "total_tokens": 200, "completion_tokens": 40}, 1)
+    return call
+
+
+# Captured BEFORE any world patches the module attribute. The world that must fail INSIDE the
+# frozen call site cannot go through `provider_envelope_014._call_with_body`: that helper resolves
+# `run_exp008.call_model` at call time, and this fixture patches exactly that attribute, so the
+# helper re-enters the stub the world just installed. The fixture's own first draft of W7 did that
+# and the run raised `RecursionError` rather than the envelope — the traceback is what told us.
+_FROZEN_CALL_MODEL = R14.R.call_model
+
+
+def _frozen_call_with_body(fn, body, max_tokens=4000):
+    """Drive a real call-site function with `urlopen` stubbed to one canned body. No socket, no key."""
+    import urllib.request
+    seen: list = []
+    real = urllib.request.urlopen
+
+    def fake(req, timeout=None):
+        seen.append({"url": getattr(req, "full_url", None), "timeout": timeout})
+        return PE._StubResponse(body)
+
+    urllib.request.urlopen = fake
+    try:
+        return fn("fixture-key-never-read", "sys", "user", max_tokens=max_tokens), None, seen
+    except BaseException as exc:                                      # noqa: BLE001
+        return None, exc, seen
+    finally:
+        urllib.request.urlopen = real
+
+
+def envelope_raised():
+    """A model call that dies the way the PROVIDER's OWN error envelope dies.
+
+    The exception must be raised *inside* the frozen `call_model` for the classifier to place it on
+    the provider's body-read line, so this factory drives that real function — the pristine
+    reference captured at import — with `urlopen` stubbed: one canned body with no `choices` key, no
+    socket, no key read. It is the only way to produce a genuine envelope death at $0.00.
+    """
+    def call(key, system, user, max_tokens=4000):
+        res, exc, _seen = _frozen_call_with_body(
+            _FROZEN_CALL_MODEL,
+            json.dumps({"error": {"message": "rate limited", "code": 429}}).encode(),
+            max_tokens=max_tokens)
+        if exc is not None:
+            raise exc
+        return res
+    return call
+
+
+def lookalike_envelope():
+    """The NEGATIVE direction: the same class and the same key, raised OUTSIDE the frozen call site."""
+    def call(key, system, user, max_tokens=4000):
+        raise KeyError("choices")
     return call
 
 
@@ -370,6 +430,93 @@ def world_worker_arm(problems, notes, transport):
     return ok
 
 
+def world_recorder_provider_envelope(problems, notes):
+    """W7 + W8 — the provider-error-envelope class: settled at the crash site, and NOT widened.
+
+    W7 replays the live event (`R3` draw 4, announced 08:31:53Z on 2026-09-15: a body with no
+    `choices` raised `KeyError('choices')` inside the frozen `call_model`, nothing was written, the
+    announced pair stayed OPEN and an operator priced it by hand at the runner's own bound). After
+    the clean-window landing of `scripts/provider_envelope_014.py` the same death must settle itself.
+    W8 raises the same class with the same key in the runner's own frame: that is a local defect, and
+    settling it would be a widened net rather than a discrimination.
+    """
+    tmp = Path(tempfile.mkdtemp(prefix="exp014-cas-w7-"))
+    store = tmp / "recorder_store"
+    ok7 = ok8 = False
+    with R14.offline_ledger(tmp / "spend.jsonl"):
+        seed_closed("recorder", 0.0100)       # a closed unit, so the derived bound is a number
+        R14.R.call_model = envelope_raised()
+        raised7 = None
+        try:
+            R14.run_recorder(7, load_cold(), task_src(), props(), "stub-key", "stub",
+                             attempt=1, root=store, store=True)
+        except BaseException as exc:                                    # noqa: BLE001
+            raised7 = exc
+        cas = casualties()
+        c0 = cas[0] if cas else {}
+        refused7 = False
+        try:
+            R14.unreconciled_block()
+        except SystemExit:
+            refused7 = True
+        stored7 = sorted(p.name for p in store.rglob("*.json")) if store.exists() else []
+        ok7 = (isinstance(raised7, KeyError) and raised7.args == ("choices",)
+               and len(cas) == 1 and not open_pairs() and not refused7
+               and c0.get("event") == "recorder_finished" and c0.get("arm") == "recorder"
+               and close(c0.get("partial_usd"), 0.0) and close(c0.get("bound_usd"), 0.0200)
+               and close(c0.get("cost_usd"), 0.0200)
+               and (c0.get("exception") or "").startswith("KeyError")
+               and not stored7)
+        print(f"  [W7 recorder PROVIDER-ERROR-ENVELOPE death] raised={type(raised7).__name__}"
+              f"({getattr(raised7, 'args', None)}) casualty=${float(c0.get('cost_usd') or 0):.6f} "
+              f"(partial ${float(c0.get('partial_usd') or 0):.6f} + bound "
+              f"${float(c0.get('bound_usd') or 0):.6f}) block_stored={bool(stored7)} "
+              f"open={len(open_pairs())} guard_refuses={refused7} -> {'OK' if ok7 else 'MISMATCH'}")
+        notes.append({"world": "W7", "role": "recorder",
+                      "class": "provider error envelope (KeyError('choices') at the frozen call site)",
+                      "raised": type(raised7).__name__, "casualty_cost_usd": c0.get("cost_usd"),
+                      "partial_usd": c0.get("partial_usd"), "bound_usd": c0.get("bound_usd"),
+                      "bound_basis": c0.get("bound_basis"), "block_stored": bool(stored7),
+                      "open_pairs": len(open_pairs()), "guard_refuses": refused7, "matched": ok7})
+        if not ok7:
+            problems.append(f"W7: raised={type(raised7).__name__} casualties={cas} "
+                            f"open={open_pairs()} stored={stored7} refused={refused7}")
+        # W8 — the lookalike, raised in the runner's own frame, must NOT be settled.
+        before_cas = len(casualties())
+        R14.R.call_model = lookalike_envelope()
+        raised8 = None
+        try:
+            R14.run_recorder(8, load_cold(), task_src(), props(), "stub-key", "stub",
+                             attempt=1, root=store, store=True)
+        except BaseException as exc:                                    # noqa: BLE001
+            raised8 = exc
+        refused8 = False
+        try:
+            R14.unreconciled_block()
+        except SystemExit:
+            refused8 = True
+        stored8 = sorted(p.name for p in store.rglob("*.json")) if store.exists() else []
+        ok8 = (isinstance(raised8, KeyError) and raised8.args == ("choices",)
+               and len(casualties()) == before_cas and len(open_pairs()) == 1 and refused8
+               and not stored8)
+        print(f"  [W8 recorder LOOKALIKE KeyError('choices') outside the call site] "
+              f"raised={type(raised8).__name__} casualties={len(casualties())} "
+              f"open={len(open_pairs())} guard_refuses={refused8} stored={stored8} "
+              f"-> {'OK' if ok8 else 'MISMATCH'}")
+        notes.append({"world": "W8", "role": "recorder",
+                      "class": "negative direction (local KeyError('choices'): same class and key, "
+                               "raised outside the frozen call site)",
+                      "raised": type(raised8).__name__,
+                      "casualties_total": len(casualties()),
+                      "casualties_added_by_w8": len(casualties()) - before_cas,
+                      "open_pairs": len(open_pairs()), "guard_refuses": refused8,
+                      "block_stored": bool(stored8), "matched": ok8})
+        if not ok8:
+            problems.append(f"W8: raised={type(raised8).__name__} casualties={len(casualties())} "
+                            f"open={open_pairs()} refused={refused8} stored={stored8}")
+    return ok7 and ok8
+
+
 # ------------------------------------------------------------------------------- plumbing ---
 
 _TASK_SRC = None
@@ -412,6 +559,7 @@ def main(argv):
         fn(problems, notes)
     world_worker_arm(problems, notes, transport=True)
     world_worker_arm(problems, notes, transport=False)
+    world_recorder_provider_envelope(problems, notes)
     after = fingerprint(EXP)
     if before != after:
         changed = sorted(set(k for k in set(before) | set(after)
@@ -431,8 +579,10 @@ def main(argv):
            "question": ("Is a call that dies in transport or timeout priced and recorded at its "
                         "crash site instead of vanishing from the store?"),
            "how": ("every world drives the REAL run_recorder / run_arm with the model call replaced "
-                   "by one that raises the named class, the spend ledger redirected by the runner's "
-                   "own offline_ledger and the stores redirected to a temp tree"),
+                   "by one that raises the named class \u2014 or (W7/W8) by one that drives the REAL "
+                   "frozen call_model with `urlopen` stubbed to a provider error envelope \u2014 the "
+                   "spend ledger redirected by the runner's own offline_ledger and the stores "
+                   "redirected to a temp tree"),
            "worlds": notes, "worlds_run": worlds, "worlds_matched": matched,
            "problems": problems,
            "real_store_files_fingerprinted": len(before),

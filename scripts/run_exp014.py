@@ -102,6 +102,7 @@ import run_exp011 as E      # noqa: E402  frozen prompt/checker/lane plumbing
 import run_exp012 as B      # noqa: E402  the frozen colony producer + the record derivation
 import freeze_exp014 as FZ  # noqa: E402  the keeper of EXP-014's seal + copy provenance
 import diag_exp014 as D     # noqa: E402  the replay instrument (H-4e)
+import provider_envelope_014 as PE  # noqa: E402  the provider-error-envelope casualty class
 
 EXP = LAB / "experiments" / "EXP-014"
 TASKS = EXP / "tasks"
@@ -953,7 +954,7 @@ def run_recorder(draw, cold_traj, task_src, props, key, keyname, attempt=1, root
                 content, reasoning, usage, n = R.call_model(key, system, user,
                                                             max_tokens=RECORDER_CEILING)
         except BaseException as exc:
-            if transport_casualty(exc):
+            if transport_casualty(exc) or PE.provider_casualty(exc):
                 close_transport_casualty(
                     "recorder_finished", "recorder", draw, attempt,
                     sum(float(e["cost_usd"]) for e in call_log + cl.entries), exc)
@@ -1665,7 +1666,7 @@ def record_check():
 # --------------------------------------------------------------- the live runner ---
 
 DRY_STALE_MARKER = "REFUSING a live run: the dry receipt predates the instruments"
-DRY_INSTRUMENTS = ("run_exp014.py", "diag_exp014.py")
+DRY_INSTRUMENTS = ("run_exp014.py", "diag_exp014.py", "provider_envelope_014.py")
 
 
 def dry_instrument_mtime():
@@ -2402,7 +2403,7 @@ def run_arm(arm, draw):
         # so it is closed here at the derived upper bound instead of blocking the next live run
         # forever. A refusal (SystemExit), a local defect or a failed assertion re-raises with the
         # pair OPEN — the guard must still stop the factory on those.
-        if transport_casualty(exc):
+        if transport_casualty(exc) or PE.provider_casualty(exc):
             close_transport_casualty("attempt_finished", arm, draw, int(c.get("attempts", 1)),
                                      sum(float(e["cost_usd"]) for e in call_log), exc)
         raise
@@ -3375,6 +3376,42 @@ def dry():
                             (ValueError("draw must be an integer"), False)):
             if transport_casualty(_exc) is not _want:
                 problems.append(f"transport_casualty({type(_exc).__name__}) is not {_want}")
+        # (iii-b) the PROVIDER-ERROR-ENVELOPE class landed at this clean window
+        # (`scripts/provider_envelope_014.py`, wired into BOTH crash sites above). Two rows, in both
+        # directions, driven through the REAL frozen call site with `urlopen` stubbed — no socket, no
+        # key, $0.00. The provider's own error envelope (a body with no `choices`) must now SETTLE:
+        # on 2026-09-15 08:31:53Z the same event left `R3` draw 4's announced pair OPEN and an
+        # operator priced it by hand at the runner's own bound ($0.032480).
+        import provider_envelope_014 as _PE
+        _env_body = json.dumps({"error": {"message": "rate limited", "code": 429}}).encode()
+        _e_res, _e_exc, _e_seen = _PE._call_with_body(_env_body)
+        if not (isinstance(_e_exc, KeyError) and _e_exc.args == ("choices",)):
+            problems.append(f"the envelope fixture did not reproduce the live event (raised "
+                            f"{type(_e_exc).__name__ if _e_exc else None}) — this row would be "
+                            f"testing itself")
+        elif not (transport_casualty(_e_exc) or _PE.provider_casualty(_e_exc)):
+            problems.append("the provider's own error envelope is NOT settled by the predicate the "
+                            "crash sites now read — a provider death still vanishes from the store")
+        if not _e_seen or _e_seen[0].get("url") != R.OPENROUTER_URL:
+            problems.append("the envelope row did not go through the frozen call site's own URL")
+        # the negative direction: the SAME class and the SAME key, raised OUTSIDE the frozen call
+        # site. That is a local defect; settling it would be a widened net, not a discrimination.
+        try:
+            raise KeyError("choices")
+        except KeyError as _local:
+            if transport_casualty(_local) or _PE.provider_casualty(_local):
+                problems.append("a LOCAL KeyError('choices') is settled as a provider casualty: the "
+                                "repair widened a net instead of discriminating")
+        # and the wiring itself must be present at both crash sites — a half-landed repair is the
+        # half-finished edit this pin exists to catch. The needle is assembled from two pieces so
+        # this census cannot count its own literal.
+        _needle = "transport_casualty(exc) or PE." + "provider_casualty(exc):"
+        _lines = Path(__file__).read_text().splitlines()
+        _wired = sum(1 for _l in _lines if _needle in _l)
+        _bare = sum(1 for _l in _lines if _l.strip() == "if transport_casualty(exc):")
+        if _wired != 2 or _bare:
+            problems.append(f"the crash sites read the wired predicate {_wired} time(s) and carry "
+                            f"{_bare} bare site(s) — exactly two wired sites and none bare expected")
         # (iv) and the settlement's arithmetic: the bound is CONSERVATIVE (never below 2x the largest
         # closed unit of the same role) and the pair really closes.
         _ledger_append({"event": "attempt_started", "arm": TREATMENT, "draw": 99, "attempt": 1})
