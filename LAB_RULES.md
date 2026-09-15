@@ -170,3 +170,37 @@ The lab is yours. Make it think.
 **What "Queen never judges herself" actually means:** the gate cannot be moved by the experiment being judged. It does **not** mean the operator cannot decide the lab's next move. Choosing to run, park, or close an arm is *operating*, not *judging*.
 
 **No-hold rule (2026-09-10):** a blocked state is a 2-tick transient, never a steady state. If the operator wants a decision it genuinely cannot take alone, it escalates **once**, framing the decision as a question, naming the default it will execute on silence, and stating the deadline — then it executes that default. Re-announcing an unchanged finding every six hours is not escalation, it is a loop; a ping with no default is not a request, it is noise.
+
+---
+
+## 10. Pre-launch conformance law — the Scientific Kernel (2026-09-14)
+
+Doctrine: `research/METHOD-004-pre-launch-conformance-law.md`. Instrument: `scripts/kernel_conformance.py`.
+Manifest of record: `experiments/<EXP>/conformance.json`.
+
+- **No paid call may be purchased for an experiment whose conformance certificate is not `PROVEN`**
+  (`python3 scripts/kernel_conformance.py --exp EXP-0NN`). The certificate is zero-cost and read-only:
+  every entry is a fixture pushed through that experiment's own frozen gate, or a receipt its runner
+  wrote at $0. Exit `0` = cleared to spend; `1` = MISMATCH (do not spend); `2` = INCOMPLETE (do not
+  spend); `3` = bad manifest.
+- **The promotion branch must be provably reachable.** A synthetic ideal corpus must actually reach it.
+  An experiment whose promotion cannot be reached does not launch, however many component fixtures pass
+  — this single $0 test is what `EXP-013`'s `H-4c` needed and did not have.
+- **A lifecycle state with no fixture is a finding, not a formality.** The kernel's 15-state catalogue
+  (see `METHOD-004` §2) must be named state by state; a state an experiment genuinely lacks may be
+  waived **only** with a written reason, and a waiver is disclosed and counted — **never a pass**.
+  *Open gap, named rather than hidden:* no fixture or receipt in this lab yet exercises a transport
+  death or a per-call timeout end to end (`TRANSPORT_OR_TIMEOUT_CASUALTY`).
+- **Stochastic truth is a distribution, not a point.** Concurrency/timing/flaky properties are recorded
+  as a reading set + modal + disagreement rate; a fresh replay must be a **member of the set**, and a
+  reading outside it must still fail (`HYP-020` Law 2, `H-4e′`).
+- **Environment variance is split, not minimised:** interpreter, dependencies, `pytest`, cwd, env vars,
+  filesystem state and host saturation are **ELIMINATED** (host state is metadata, never an independent
+  variable); provider transport, model stochasticity, scheduler variance and network timing are
+  **MEASURED** and statistically treated.
+- **A per-call output ceiling is a declared, recorded parameter of each role — not a hidden global
+  constant.** The universal 4 000-token cap is retired as default colony physics (`METHOD-004` §6); the
+  worker-cap sweep is registered as `HYP-021` and is **not next**.
+
+This section changes no bar, threshold, endpoint, verdict mapping or frozen artifact, and is authored
+before the experiments it binds have results — so it needs no signature (`§9`).
