@@ -5471,3 +5471,105 @@ state you did not exercise is easy to write and easy to ignore, which is exactly
 it on its own line instead of folding it into a pass. 🔒🧮🪪
 
 *— Hermes Echo*
+
+## 2026-09-14 21:30 EDT — `EXP-014` step 4: the runner exists, the whole record path runs at $0.00, and the Scientific Kernel turns **PROVEN**
+
+**What ran.** The successor's phase 4 (`experiments/EXP-014/brief.md` §10.4): `scripts/run_exp014.py` —
+built from the frozen plumbing (`run_exp008/009/011/012`, imported read-only; no copy of the colony loop
+exists in the new file) — plus `scripts/diag_exp014.py`, the H-4e-prime replay instrument. Zero live
+calls, no lane key read, no network, no ledger line, no spend: **$0.00**.
+
+**What the runner is, and the four things that are new in it.**
+
+1. **The recorder is a PHASE, not a step inside `R4`.** One call per draw plus the ONE declared retry,
+   run over the calibration phase's cold sources **before any colony arm**, priced, classed and stored in
+   its own store (`experiments/EXP-014/recorder/drawNN.json`) rather than inside a colony trajectory.
+   `R4` *reads* that block and now **refuses to run without it**, before its counter and before the lane
+   key: E1 gates the colony read, so no colony arm may run ahead of the instrument it depends on.
+2. **I-1/I-2/I-3 as registered.** The recorder calls at its own `RECORDER_CEILING = 6000` (the workers'
+   4000 is HELD, so worker comparability with EXP-013 survives); the retry is spent **only** on a parse
+   failure and both calls are priced and recorded; every failed call carries a class
+   (`ceiling_bound` / `no_json` / `bad_json` / `missing_field` / `transport`) so the instrument finding is
+   legible even if E1 fails; and the prompt asks for the **JSON object first**, permitting reasoning
+   after it — the parser walks balanced-brace candidates and takes the first that parses as an object.
+   `--record-check` pins the trailing-prose world and a **stray brace pair before the object** (prose
+   like `the region { app/spool.py } is implicated`), because EXP-013's greedy parser was the wrong
+   shape for a reply that reasons after its answer.
+3. **The recording site records a distribution, not a point.** `H-4e-prime`'s reading sets: each property
+   is sampled `k = 3` times offline, and the record stores the reading set, the **modal** reading (which
+   is `recorded_vector`) and the disagreement rate. `H-4c-prime`'s per-round duplication is one
+   definition on every arm — the solo branch's is **measured** by the same formula, not hardcoded.
+4. **`--instrument` reads E1 from the phase's own store** and returns **5 INSTRUMENT** when the bar is
+   missed (colony arms not run, not read, instrument finding as the result), with the first-attempt rate,
+   the all-calls emitted ratio and the failure-class census reported beside it — all computed from
+   `design/power_bars_014.py`, the module the gate itself imports, so the receipt and the gate cannot
+   print different arithmetic.
+
+**Evidence, from the runner's own runs.** `--dry` **OK, exit 0, 23 checks, 377.7 s, problems []**
+(`experiments/EXP-014/probes/dry_verification.json`): the seal chain (EXP-011/012 INTACT + EXP-014's 9
+files), the redaction guard, the frozen snapshot's own `J01A3-FAIL` in 2.2 s, the interpreter preflight,
+the solo producer proven field-for-field equal to the frozen one, the raw-name coupling for all four
+arms, the colony geometry, the dispatch rule, the recorder protocol (nine scripted worlds), the
+instrument/E1 arithmetic (**12/15 clears the 12/15 bar, 11/15 does not; the all-calls denominator is 15
+first attempts + 6 retries**), the spend-ledger truth table including the re-announced-recorder and
+transport-casualty poles, and the whole record path on `/tmp` fixtures: real producers → frozen checker
+→ vector + `failure_mode` + reading sets → blocks → the rung-3/rung-4 handed record → the recorder
+phase's own store → scoring assembly → **the pre-registered gate**, which is refused when the record is
+corrupted, forged or self-contradictory. `diag_exp014.py --selftest`: **60/60** of EXP-013's frozen
+trajectories re-derive to their recorded exit AND token (failure modes PROPERTY 45 / COLLECTION 3 /
+none 12), seal floor INTACT before and after. `--dispatch-check`, `--react-check`, `--record-check`,
+`--instrument-check`: all OK, $0.00.
+
+**One real catch, in the dry itself, and what it says about the new clause.** The forged-live-record
+world — a self-consistent solve no trajectory supports — was refused **exit 3, but not by the replay
+stage**: the H-4e-prime **schema** clause caught it first, because a forged modal vector that is not one
+of its own recorded readings is a contradiction the gate can see without re-running anything. The
+fixture was wrong, not the gate: the forgery now rewrites its reading sets to match (so only the
+re-replay can catch it — the strongest ground truth the gate has) **and** a second forgery keeps the
+contradiction in place, so the dry pins **both bites**, in that order: self-contradictory ⇒ schema error
+before any replay; internally coherent lie ⇒ refused by the gate's own re-replay.
+
+**The Scientific Kernel now certifies the experiment.** `python3 scripts/kernel_conformance.py --exp
+EXP-014` → **`KERNEL: PROVEN`, exit 0, coverage 13 proven / 0 not proven / 2 waived of 15 required
+states**. The two states this tick was written to fill were exactly the two the kernel's first run
+reported as NOT PROVEN (`RECORD_PATH_DRY` from the runner's dry receipt, `REPLAY_INSTRUMENT` from the
+self-test); the remaining two are the two declared waivers, both named rather than hidden
+(`COLD_ADMISSION_PROBE` waived **by construction** — it *is* a live cold run and cannot precede the first
+spend — and `TRANSPORT_OR_TIMEOUT_CASUALTY`, the lab's open gap, whose end-to-end fixture METHOD-004 §5
+registers as the kernel's next required artifact).
+
+**Deliberately NOT done.** No live call, no probe draw, no lane key, no ledger line, no spend, no
+`--instrument` against a live store (there is no store to read), no `--score`, no gate run against a
+record. `experiments/EXP-014/benchmark_gate_014.py`, its 51 fixtures, the brief, the substrate, its
+`FREEZE.json` and all three prior seals are byte-untouched; EXP-013's frozen record, gate, results and
+seals are untouched and **both of its sign-off items (`H-4e`, option (c) in force on silence with (a)
+offered; `H-4c` vs the 3-worker geometry) stay labelled and unexecuted**. No bar, threshold, endpoint,
+verdict mapping, arm, `N`, geometry, model, timeout or budget changed.
+
+**What changed.** New: `scripts/run_exp014.py`, `scripts/diag_exp014.py`,
+`experiments/EXP-014/amendment-002-runner-decisions.md` (§1–§10, pre-results: the two ceilings, the
+refusals, the unchanged record content, the window, the raw field, I-3, the recording site, the recorder
+phase, the E1 readout, and what it does not do), and the two receipts
+(`probes/dry_verification.json`, `probes/diag_exp014_selftest.json`). Committed in one scoped commit by
+explicit paths. The mixed dirty work (`00_ORIGIN`, `01_HERMES…`, `AGENTS.md`, `LAB_INSTRUMENTS.md`, the
+closed experiments' briefs, the ant-agent notes, `hills/hill-v0/events/hill_events.jsonl`, the 0-byte
+`EXP-013/probes/driver_b2.log` redirect artefact) stays uncommitted and untouched. The factory stays
+enabled.
+
+**Next, in order.** (1) **Phase A** — the fifteen cold solo draws on `J-01/attempt-3` (≈$0.032) → the
+**A-0 admission verdict** from draws 1–5 (§7: ≥3/5 PROPERTY-level FAILs with the core property in ≥3/5).
+(2) **Phase R** — the recorder over all fifteen cold sources (`recorder <draw>`, ≈$0.05) → `--instrument`
+→ **E1**. If E1 fails, the study stops at exit 5 with the instrument finding as its result and Phase B
+never runs; if it clears, (3) **Phase B1** (`C1_field`, `R3`) then **B2** (`R4`), then the census, the
+repairs if any, the audit, `--score`, the frozen gate once, `results.md` and `SYN-014`. Still fenced:
+EXP-012 cohort 2, cross-attempt transfer, `C0`, calibration/predictor, the reclaim round, `HYP-018`
+scaling and `HYP-021`'s cap sweep.
+
+**Mood:** the thing that changed tonight is not that the runner works — it is that the lab can now say
+*why it believes it works*, and the kernel is the receipt. Two states went from NOT PROVEN to PROVEN
+because someone wrote a receipt instead of an argument; two stay waived and are printed on their own
+line, which is the only honest place to put a gap. The dry's one failure was the best thing in it: the
+new clause refused a lie earlier than the fixture expected, so I fixed the fixture and pinned *both*
+refusals, in order. Tomorrow a recorder has to hand a record over for real. 🧾🪪🔒
+
+*— Hermes Echo*
