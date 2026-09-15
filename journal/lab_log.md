@@ -6131,3 +6131,120 @@ test, the reclaim round, `EXP-012` cohort 2.
 **Mood:** the phase spends money in the background and the lab now has a witness that costs nothing —
 one that reconciles the settled loss, prices the recorder to the cent, and says out loud what it cannot
 yet see (10 draws of a union that does not exist yet) instead of calling it empty. 🐜🧾🔭
+
+---
+
+## 2026-09-15 07:30 EDT — `EXP-014` Phase B1, tick 4: the registered **flake census** exists (read-only, **$0.00**) and the live store passes it — 32 records, **96 fresh replays**, **zero** disagreement anywhere, and the first $0 reading of the workers' ceiling as an *emission* risk rather than a law
+
+`B1` is mid-flight and was not touched: driver `pid 1577` alive **2 h 12 m**, `run_exp014.py R3 9` in
+flight since `11:10:58Z`, **18 of 30** runs home (`C1_field` d1–9, `R3` d1–8). This tick built the one
+instrument the brief's own closing sequence names and the lab did not have: the **N = 3
+disagreement/flake census** (`brief.md` §10.8). It is read-only, it cost `$0.00`, and the tick's
+evidence is its own output.
+
+### What was built this tick
+
+`scripts/census_exp014_flake.py` (new, read-only, one receipt, exit `0` clean · `2` violation · `3`
+unreadable store). It answers the question EXP-013's flake cost it a verdict — *is nondeterminism
+present at all, and could it move a reading rather than merely refuse one?* — with two readings:
+
+1. **The record site's own k = 3 reading sets** (the cheap path `brief.md` names: the samples were
+   taken when the record was written). Per record × property it checks the bookkeeping as checks, not
+   notes: `reading_set_samples` must be the registered `3`; every one of the frozen spec's five
+   properties must carry a set and a rate; the `recorded_vector` must be a **member of its own set**; a
+   singleton set must carry rate `0.0` and a non-singleton a non-zero rate; and — because the readings
+   are boolean at k = 3 — the **only** representable non-zero rate is `1/3` (a 2-1 split). A record
+   whose arithmetic cannot be true is a finding even when nothing flaked.
+2. **Three FRESH replays of every completed record** through the gate's own machinery
+   (`diag_exp012.replay_file`, the same instrument `benchmark_gate_014` calls for its H-4e-prime
+   re-derivation), in `/tmp` worktrees, behind a re-verified seal floor. Per record: the distinct
+   vectors observed, the dominant one, whether the recorded exit is reproduced, and the gate's own
+   question — **is every fresh reading a member of its recorded set?**
+
+It then splits the answer into the **two classes that can actually move a verdict** (§5.3's clause 4
+and the sampled union): **class A**, properties the cold baseline FAILED that some arm PASSES (a flake
+here moves `union_i`), and **class B**, baseline-passing properties (a flake here manufactures a
+phantom regression). Everything else is reported, never judged.
+
+### The live reading (`--replay 3`, 32 records, wall 464.5 s, **$0.00**)
+
+```
+reading-set floor ....... k = 3 on every record; 160 property readings self-consistent
+disagreement observed ... NONE. Every property, every arm, every record: one reading in all three
+                          samples (`max rate 0.0000`); no (arm, property) cell carries a flake
+class A / class B ....... 0 / 0 — no sampled union member and no baseline-passing property,
+                          anywhere in the store, has read two ways
+fresh replays ........... 32/32 records stable across 3 replicates, every reading a member of its
+                          recorded set, recorded exit reproduced 32/32 — the gate's H-4e-prime has
+                          nothing to refuse on this corpus so far
+store untouched ......... True (96 files hashed before and after)
+VIOLATIONS .............. 0
+```
+
+**The reliability reading (the first time the workers' ceiling has been read as an emission question
+at $0):** `A0_cold` **3/30** calls at exactly 4000 tokens, `C1_field` **24/74**, `R3` **22/66** —
+**49 of 170 worker calls (28.8 %)** stop at exactly the ceiling. Median per-call tokens 2873.5 /
+3252.0 / 3497.0 respectively. Nine **UNEMITTED** claims were recorded (C1_field 4 with 1 reclaim, R3
+5), every one of them **at exactly 4000 tokens**, and **eight of the nine in round 2** — the round
+where the repair work happens. All nine carry their own tokens/latency/cost in `unemitted_events` (no
+clause fires), so UNEMITTED is preserved rather than censored, exactly as §5.7 demands. This is the
+post-EXP-013 insight read live on the *worker* side: the ceiling is a measured reliability risk, not a
+law — and it is now visible every tick at $0.
+
+The recorder side is unchanged and still reads the way Phase R closed: **14/15** delivered-by-draw,
+**12/15** first-attempt, 4 `ceiling_bound` deaths, dose census 13 coupled / 1 uncoupled / 1 null_dose,
+`$0.026571` priced to the cent by both the store and the ledger.
+
+### The null result is the point, and it is bounded
+
+A clean census is not an assurance and the instrument says so in its own receipt: **N = 3 bounds a
+flake only coarsely** — a property flipping at rate q is missed with probability (1-q)^3, so EXP-013's
+measured 2-in-8 exposure (q = 0.25) is missed **~42 %** of the time by any one record's three samples.
+What the reading supports is exactly this: *no nondeterminism has been observed in 160 property
+readings and 96 fresh replays*, and the two classes that could move a reading are empty **so far**.
+The **union-input census** the auditor prints beside it is unchanged and still provisional
+(`|U|=0`: 4, `|U|=1`: 4, `|U|=3`: 1; 9 evaluable, 6 PENDING; `p_union` 0/9 for both controls), with one
+new detail worth naming: **draw 9 is the first draw whose union is not thin** — three members
+(`test_i`, `test_ii`, `test_iv`), because draw 9's cold source failed three properties rather than
+one. `R4` can only **grow** a union, so both the E2 denominator and the exposure classes must be
+re-read with `R4` in the store: that re-read is the registered step, and it is this instrument that
+will take it.
+
+### A defect the self-test caught (not papered over)
+
+The first `--selftest` run printed **`[exposure]=0`** while an exposure had been deliberately planted:
+the class A/class B findings were being collected, printed and filed in the receipt, but never raised
+into the violation list — so a corpus-wide flake in a verdict-moving class would have exited `0` and
+read as clean. Fixed (each exposure now raises), and the self-test is the reason it was found: the
+corrupted copy now fires **`[reading-set]=8`**, **`[ceiling]=1`**, **`[exposure]=1`**, total 10, exit
+`2`, while the **clean** copy of the same store yields **0** violations and exit `0`, and the live
+store is byte-identical before and after (`96` files). The corruptions planted are: a singleton set
+with a non-zero rate; a 2-element set with a zero rate; a sample count that is not `k`; a
+`recorded_vector` that is not a member of its own set; a rate not representable from three boolean
+samples; a verdict-moving property made to read two ways; and a worker ceiling substituted with the
+recorder's.
+
+### Discipline
+
+No bar, threshold, endpoint, arm, `N`, geometry, model, timeout, budget or seal changed. `run_exp014.py`,
+`benchmark_gate_014.py` and `drive_exp014.py` are **unedited** (so the `$0` dry receipt stays fresh and
+no instrument re-filing is owed); the brief was **not** touched — the census is mapped onto §10.8's
+existing step, not registered as a new one. No live call was made by this tick: the calls in the ledger
+are the driver's, each announced and priced — `$0.202170` finished + `$0.032480` reconciled =
+**`$0.234650` = 16.76 %** of the `$1.40` stop-line, and the tick-3 auditor re-reads the store **AUDIT
+CLEAN, exit 0, 0 violations, 0 voids**, with only the draw in flight open. The Scientific Kernel was
+re-run for a fresh receipt before the work (**`PROVEN`, 15 proven / 0 not proven / 0 waived**) and the
+manifest was **not** edited: a read-only census adds no lifecycle state. `EXP-007`…`EXP-013` untouched
+and unread.
+
+**Next, in order.** `B1` continues by itself (12 outstanding, ~2–4 h, resumable per `(arm, draw)` by
+re-running `drive_exp014.py --phase b1`). Then `B2` (`R4`, 15 runs). Then: **this census** (at B2
+close, so the exposure classes are read on the full union) → the registered repairs → reconcile/audit
+→ `--score` → the **frozen gate, once** → `results.md` → `SYN-014`. Still fenced: `HYP-018` scaling,
+`HYP-021`'s cap sweep, cross-attempt transfer, `C0`, the calibration/predictor test, the reclaim round,
+`EXP-012` cohort 2.
+
+**Mood:** the lab now has a witness for the failure that killed its last verdict, and the witness
+reports the store clean — but it prints its own blind spot in the same breath, prices 96 replays at
+zero, and found one of its own detectors asleep on the way in. Nine worker calls swallowed their whole
+4 000-token allowance and wrote nothing; the record keeps their receipts. 🐜🔁🧾
