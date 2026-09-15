@@ -25,6 +25,7 @@ arm_ok` still refuses any hot arm whose draw has no cold source, which is why th
 USAGE
   python3 scripts/drive_exp014.py --phase b1 --plan     # list what would run, $0.00
   python3 scripts/drive_exp014.py --status              # driver state + phase progress, $0.00
+  python3 scripts/drive_exp014.py --selftest            # pin the spend reading's states, $0.00
   python3 scripts/drive_exp014.py --phase b1            # detach and drive the phase
   python3 scripts/drive_exp014.py --phase b1 --foreground   # same, in this shell (debug)
   python3 scripts/drive_exp014.py --phase b2            # refuses while b1 is unfinished
@@ -122,17 +123,70 @@ def live_pid():
     return st
 
 
-def spend_now() -> float:
-    """The runner's own cumulative-spend reading (recorded + reconciled), never re-derived here."""
+def spend_now():
+    """The runner's own cumulative-spend reading (recorded + reconciled), never re-derived here.
+
+    Returns a float, or **None** when the runner declines to name a number. The refusal is the
+    NORMAL state while a draw is in flight: the attempt is announced in the ledger and not yet
+    closed, so `--spend` prints `NOT COMPUTABLE ...` instead of a figure. The first cut of this
+    function returned `float("nan")`, which rendered as `$nan` in `--status` and, worse, as the bare
+    token `NaN` inside `phase_<p>_ABORTED.json` -- a stop record that is then (a) not valid JSON and
+    (b) interchangeable with a broken read at the exact moment the reading matters most (EXP-013's
+    summaries carry three of them, and one of them hid a real ledger defect). A refusal is now its
+    own named reading -- the same repair `probe_live_run.py` needed on EXP-013 -- and the number
+    returns when the attempt closes (or `--reconcile-spend` settles it).
+    """
     out = subprocess.run([sys.executable, str(RUNNER), "--spend"], cwd=LAB,
                          capture_output=True, text=True)
     for line in out.stdout.splitlines():
         if "effective spend" in line:
+            if "NOT COMPUTABLE" in line:
+                return None
             try:
                 return float(line.split("$")[1].split()[0])
             except (IndexError, ValueError):
                 pass
-    return float("nan")
+    return None
+
+
+def spend_str(x) -> str:
+    """Pure: a spend reading rendered so its states can never be confused -- a number, a refusal
+    NAMED in the runner's own words, a legacy on-disk `NaN` (a stop record written before this
+    repair), or nothing readable at all. A refusal must never render as `nan` or `None`."""
+    if isinstance(x, (int, float)) and not isinstance(x, bool):
+        if x != x:                      # NaN: the old `float("nan")` ever reaching a reader
+            return ("NOT COMPUTABLE (a bare NaN in the record -- written before the spend reading "
+                    "was repaired; re-read the runner's `--spend`)")
+        return f"${float(x):.6f}"
+    if x is None:
+        return ("NOT COMPUTABLE (an attempt is announced and not yet closed -- the runner refuses "
+                "to name a number; `--spend` settles it when the pair closes)")
+    return f"UNREADABLE ({x!r})"
+
+
+def selftest() -> int:
+    """Pure, $0.00, no runner invoked: every spend reading must render an honest, distinct line, and
+    no rendering may ever be a bare `nan` (the defect this pins: EXP-013's stop summaries carry
+    three `spend_after_usd: NaN`, one of which hid a real ledger defect)."""
+    problems = []
+    num = spend_str(0.427936)
+    ref = spend_str(None)
+    nan = spend_str(float("nan"))
+    bad = spend_str("garbage")
+    if num != "$0.427936":
+        problems.append("a number must render as a number")
+    if "NOT COMPUTABLE" not in ref or "nan" in ref.lower():
+        problems.append("a refusal must be NAMED, never `nan`")
+    if "NOT COMPUTABLE" not in nan or nan.lstrip().startswith("$"):
+        problems.append("a legacy NaN must render as NOT COMPUTABLE, never as `$nan`")
+    if "UNREADABLE" not in bad or "nan" in bad.lower():
+        problems.append("an unreadable reading must say so")
+    if len({num, ref, nan, bad}) != 4:
+        problems.append("the four states must render four different lines")
+    print("DRIVER SELF-TEST: " + ("OK — the spend reading's states (number / refusal / legacy NaN / "
+                                  "unreadable) are each pinned by their own line"
+                                  if not problems else "FAILED: " + "; ".join(problems)))
+    return 0 if not problems else 1
 
 
 def run_one(arm: str, draw: int) -> tuple[int, str, float]:
@@ -188,7 +242,7 @@ def drive(phase: str) -> int:
     todo = [(d, a) for d, a in plan if not is_done(a, d)]
     skipped = [f"{a} d{d}" for d, a in plan if is_done(a, d)]
     log(f"PHASE {phase}: {len(plan)} run(s) in the plan, {len(todo)} to run, "
-        f"{len(skipped)} already done; spend before ${spend_now():.6f}")
+        f"{len(skipped)} already done; spend before {spend_str(spend_now())}")
     if skipped:
         log("  skipped (done counters): " + ", ".join(skipped[:20])
             + (" ..." if len(skipped) > 20 else ""))
@@ -275,18 +329,20 @@ def drive(phase: str) -> int:
         i += 1
     write_summary(phase, ran, skipped, t0, time.time())
     log(f"PHASE {phase} COMPLETE: {len(ran)} run(s) this drive, "
-        f"{len(plan) - len(todo)} already done, spend now ${spend_now():.6f}")
+        f"{len(plan) - len(todo)} already done, spend now {spend_str(spend_now())}")
     return 0
 
 
 def write_summary(phase: str, ran: list, skipped: list, t0: float, t1: float,
                   aborted: bool = False, reason: str = "") -> None:
     path = PROBES / f"phase_{phase}{'_ABORTED' if aborted else '_complete'}.json"
+    spend = spend_now()          # the runner's own reading; None when it declines to name one
     payload = {"phase": phase, "at": now_iso(), "experiment": "EXP-014",
                "aborted": aborted, "reason": reason,
                "runs_this_drive": ran, "runs_total_this_drive": len(ran),
                "already_done_skipped": skipped, "wall_clock_s": round(t1 - t0, 1),
-               "spend_after_usd": spend_now(),
+               "spend_after_usd": spend,
+               "spend_after_reading": spend_str(spend),
                "plan": [f"{a} d{d}" for d, a in phase_plan(phase)],
                "driver": "scripts/drive_exp014.py"}
     path.write_text(json.dumps(payload, indent=1, sort_keys=True) + "\n")
@@ -307,8 +363,9 @@ def show_status() -> int:
             if f.exists():
                 s = read_json(f) or {}
                 print(f"    summary({p}): {s.get('at')} runs={s.get('runs_total_this_drive')} "
-                      f"spend_after=${s.get('spend_after_usd')} reason={s.get('reason')!r}")
-    print(f"  spend (runner): ${spend_now():.6f}")
+                      f"spend_after={spend_str(s.get('spend_after_usd'))} "
+                      f"reason={s.get('reason')!r}")
+    print(f"  spend (runner): {spend_str(spend_now())}")
     return 0
 
 
@@ -319,6 +376,8 @@ def main() -> int:
         return 0
     if args[0] == "--status":
         return show_status()
+    if args[0] == "--selftest":
+        return selftest()
     if args[0] != "--phase" or len(args) < 2:
         raise SystemExit("usage: drive_exp014.py --phase {b1|b2} [--plan|--status|--foreground]")
     phase = args[1]
