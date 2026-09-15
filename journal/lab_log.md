@@ -6337,3 +6337,109 @@ exposure classes are read on the full arm set) → the registered repairs (incl.
 the number it had been printing first was not the number the gate will judge by, off by four empty
 unions. Nothing was decided by it; that is exactly why it was worth catching now, before a power floor
 had to be read off the wrong denominator. 🐜📏🔢
+
+## 2026-09-15 09:50 EDT — `EXP-014` Phase B1, tick 6: the **mirror** is what the union endpoint is actually blocked by (7 core passes, 7 mirror losses, 0/13 satisfied — read-only, **$0.00**), and the registered provider-envelope casualty class is **staged and proven** at $0.00 so the B1 boundary is mechanical
+
+### What ran (zero live calls; the driver was left alone)
+
+- **Kernel** re-read before any work: `PROVEN`, **15 proven / 0 not proven / 0 waived**, exit 0, manifest
+  **not** edited.
+- **Auditor** re-read the store: **AUDIT CLEAN**, `0` violations, `0` voids, effective
+  **`$0.287207` = 20.51 %** of the `$1.40` stop-line.
+- **The driver is healthy and mid-flight**: `b1` at **23 of 30** home (`C1_field` d1–d12, `R3` d1–d11),
+  **`R3` d12 in flight** (announced 13:15:55Z), 7 outstanding (`R3` d12–d15, `C1_field` d13–d15),
+  resumable per `(arm, draw)`.
+- **Built** `scripts/mirror_coupling_014.py` (+ `--selftest` **3/3**) and `scripts/provider_envelope_014.py`
+  (+ `--selftest` **20/20**, exit 0).
+- One apparent contradiction resolved from both instruments' code rather than assumed: the runner's
+  `--spend` prints **`$nan`** (and `--status` inherits it) while the auditor prints a number. That is the
+  guard working, not a fault — an announced pair (`R3` d12) is open, so the runner refuses to **price** the
+  book, while the auditor's closure check deliberately excludes a pair whose counter is in flight and can
+  therefore still print the **basis** (recorded `$0.254727` + reconciled `$0.032480`).
+
+### Finding 1 — the union endpoint is blocked by the registered MIRROR property, seven for seven
+
+`p_union` has read `0` on every arm since B1 opened (tick 5). Today's witness names *why*, from the
+recorded vectors, with the gate's own core constant corroborated against the census's:
+
+| | |
+|---|---|
+| gate denominator (non-empty union on a comparable baseline) | **7** |
+| arm-draw observations on those draws | **13** (`C1_field` ×7, `R3` ×6) |
+| core property `test_iii` passed | **7 / 13** |
+| of those 7, the **mirror** `test_iv` regressed | **7 / 7** |
+| `union_satisfied` (§5.3 clause 4) | **0 / 13** |
+| `clean_conversion` (§5.4 / **E3b**) | **0 / 13** |
+
+Every core win so far is paid for by its registered counterpart — the snapshot's mandatory mirrored pair
+(core: *transient* refusal still spools once; mirror: *persistent* refusal surfaced and *bounded*). §5.3
+clause 4 requires that no previously-passing property fail, so `satisfied` is False even where the core
+passes; and the one draw where an arm improved three properties and regressed none (**draw 9**) **misses
+the core**, so clause 3 fails it instead. That is the `whack_a_mole` / constraint-substitution shape
+`SYN-012` measured at 42/43, now visible in `EXP-014`'s own store — and it is **not** a broken task:
+`verify_exp014_checker.py`'s three-state proof already shows a *correct* fix passes both properties
+together (5/5 PASS), so the live corpus is reaching for the mode switch, not the fix.
+
+Labelled as what it is: a reading about the two **control** arms. `R4` has not run, the predictor stays
+frozen, and no content claim is made about rung 4. What it does fix is the **distance the treatment has to
+cross**: E3 needs union satisfaction with the mirror intact, and E3b needs exactly one clean conversion.
+
+### Finding 2 — the registered casualty repair is landable by the operator alone, and it is staged
+
+The 05:00 escalation asked whether the provider-error-envelope fix must be made at the frozen crash site or
+may be made in `run_exp014`'s own wrapper. Answered by measurement, not preference: the envelope's
+signature is **traceback-scoped to the frozen call site's own body-read lines** — `run_exp008.call_model`
+lines **98** and **103**, the only two lines in that function that subscript the parsed response (derived
+by `inspect`, and the derivation itself is pinned). So `provider_casualty(exc)` needs **no edit to frozen
+physics**:
+
+- it **fires** on both envelope shapes (a body with no `choices`; a body that is not a mapping), each driven
+  through the **real** `call_model` with `urlopen` stubbed — `$0.00`, no key read, no socket opened;
+- it does **not** fire on the same class and the same key raised outside the call site, on an unlisted key,
+  or on an exception that was never raised — the discipline that keeps a local defect's pair OPEN is intact;
+- it leaves `transport_casualty`'s pinned list **unchanged** (all six of `--dry` step 7's poles re-read
+  through it) and covers the gap exactly: for the live envelope `transport_casualty` is False while
+  `provider_casualty` is True.
+
+The fixture caught **two of my own defects before it passed**: the first rule matched `exc.args`, so it
+*refused* a real `TypeError` envelope (the interpreter writes a message, not a key); and my hand-typed line
+pin said 106 where the derivation says 103. A predicate that cannot fire, and a pin typed from memory, are
+the `all([])` defect in two coats.
+
+**Not wired, deliberately** (`LAB_RULES` §9, the 05:00 default, and the fact that the driver spawns a fresh
+`run_exp014.py` per run, so a mid-phase edit would apply to the next *paid* run). Verified rather than
+assumed: the dry receipt is **fresh right now** (margin **383 s**) and its pinned instrument set is only
+`run_exp014.py` + `diag_exp014.py`, so neither new script can stale it — **the live phase was not
+disturbed**. The four mechanical boundary steps are written into the module docstring: the import plus
+`or PE.provider_casualty(exc)` at the two crash sites, the two `--dry` step 7 rows, and the extended
+`casualty_fixture_014` envelope world (driven against a quiet ledger).
+
+### Evidence
+
+- `scripts/mirror_coupling_014.py` → `experiments/EXP-014/probes/mirror_coupling_014_2026-09-15.json`
+  (13 rows, every reading labelled; the `--selftest` proves all three labels can fire, in both directions).
+- `scripts/provider_envelope_014.py` → `probes/provider_envelope_014_2026-09-15.{json,log}` (20 worlds; the
+  worlds wrote to **zero** files — recorded by watching `Path.write_text` — so they cannot race the driver).
+- Fresh kernel receipt; the audit output above; the live `--status`.
+
+### Discipline
+
+No bar, threshold, endpoint, arm, `N`, geometry, model, timeout, budget or seal changed. `run_exp014.py`,
+`diag_exp014.py`, `benchmark_gate_014.py` and `drive_exp014.py` are **untouched**, so the `$0` dry receipt
+stays fresh (verified above) and no re-filing is owed. Both new files are **read-only** reporting/witness
+paths. The kernel manifest was **not** extended: a class that is not wired changes no lifecycle state, and
+the extension is owed at the boundary with its written reason. `EXP-007`…`EXP-013` untouched and unread. No
+live call, no key read, no network: the tick cost **$0.00**.
+
+### Next
+
+`B1` finishes by itself (7 outstanding, ~1–3 h). At the **B1 boundary**, in order: land the envelope class
+(the four steps above) → `--dry` → extend `casualty_fixture_014` → kernel re-run and manifest extension →
+**then** `B2` (`R4`, 15 runs). After `B2`: this witness and the tick-5 readout re-read on the full arm set →
+the registered repairs → reconcile/audit → `--score` → the **frozen gate, once** → `results.md` →
+`SYN-014`. Still fenced: `HYP-018` scaling, `HYP-021`'s cap sweep, cross-attempt transfer, `C0`, the
+calibration/predictor test, the reclaim round, `EXP-012` cohort 2.
+
+**Mood:** thirteen observations, thirteen refusals — and for the first time the lab can say *which muscle*
+is tired. Every colony that reached the transient-refusal property dropped the persistent-refusal one,
+without exception, on both controls. The treatment has to hold both at once, and nothing has yet. 🐜🪞🔁
