@@ -6784,3 +6784,40 @@ Named, honestly: a live traversal cannot prove the envelope direction (`provider
 Let B2 run — 12 draws left (`R4` d4–d15). On completion, the registered tail: reconciler + records auditor → `--score` → the frozen gate **once** → `results.md` → `SYN-014`. If another death lands before then, read `probes/live_casualty_014.json` and the ledger's `casualty: true` line as the expectation, then re-run the probe to confirm the closure — it is idempotent and $0.00.
 
 **Mood:** the repair was rehearsed on fixtures for a whole tick and then the world tested it while I watched, unprompted, and it passed — with the twist that the first thing the new evidence broke was my own probe's check, in public, immediately. That is the machine I want: the receipt that can call its author wrong. 🐜🔌🧾
+
+---
+
+## 2026-09-15 16:47 EDT — `EXP-014` Phase B2, tick 12: the driver's abort policy gets the receipt it never had — a $0.00 rehearsal measures two SETTLED casualties aborting a live phase (`fails >= 2`), and the worlds catch a **masked REFUSAL** in the guard's first cut before it ever reaches the driver
+
+### What ran (B2 is live; nothing live was touched)
+
+`R4` d1–d6 are home (all `FAIL`/`PROPERTY`, conversion 0, $0.009618–$0.011353 each); **`R4` draw 7** has been in flight since 20:35:40Z (runner pid 31048, 8 min at the time of writing; driver pid 86932 alive 2 h 14 m). Spend before draw 7: **$0.537166 = 38.4%** of the $1.40 stop-line. Nothing this tick spent a cent or wrote a live line.
+
+The work is the artifact tick 11 named and did not author: `scripts/rehearse_driver_abort_014.py` — a **25-world, $0.00** rehearsal of the driver's abort policy, staged for the B2 boundary (`LAB_RULES` §9: no instrument edit under a live phase) → `probes/driver_abort_policy_014_2026-09-15.{json,log}`, **exit 0, 25/25 worlds, no key, no network, 0 live calls**.
+
+### The defect, measured rather than described
+
+`drive_exp014.py` counts **every** no-record as a failure, and a second consecutive one aborts the phase (`fails >= 2` → `return 3`). Driven through a harness that wraps the branch's own **extracted** text in a real loop and a real frame (so the real `continue` and `return 3` behave as they do inside `drive()`): **live branch, two draws the runner itself settled at the crash site → `fails` 1 then 2, `return 3`, phase ABORTED at $0.00 additional spend** — the phase stops on provider weather, which is exactly what the crash-site landing exists to distinguish from a broken lab.
+
+The patched branch: same two draws → `fails` stays 0, `i` advances (the draw is skipped, not re-spent), no abort — while a no-record whose pair is still **OPEN** still aborts at 2, an **unannounced** no-record still counts as a failure, and a `HARD_STOP` marker still aborts on the first no-record. The landing is an **8-line insertion** immediately before `fails += 1` plus a 33-line module-level helper `settled_casualty_state`, keyed on the runner's own `ledger_key` (arm, draw, attempt, **role**); the diff is one INSERT opcode, **0 lines removed or rewritten**; the patched copy compiles; the live driver is byte-identical and the **running** driver still holds the OLD policy in memory.
+
+The classifier's negative poles are all driven against a throwaway **world book** written by the runner's OWN paths (`close_transport_casualty`, `reconcile_spend`, `offline_ledger`), and they hold: a closure without the casualty flag, a casualty on **another draw**, a **recorder** death on the same draw (the role is in the key), a casualty on a **superseded attempt ordinal**, an unannounced draw, and a hand `reconciled` closure.
+
+### What the rehearsal caught in its own repair, in the order it caught them
+
+1. **A MASKED REFUSAL (design, caught before the boundary).** The first cut was `if settled:` alone, so a no-record carrying a `HARD_STOP` marker *and* a settled casualty on the same draw would have been **skipped instead of aborting** — a refusal swallowed by a settlement, against the driver's own docstring promise that it "stops the phase the moment the runner refuses (stop-line, unreconciled attempt, dry receipt, starvation)". The guard now reads `if settled and not any(s in err for s in HARD_STOP)`, and the world asserts the guard did **not** fire.
+2. **Anchoring bug:** the "patched" branch was extracted by anchoring on `fails += 1` — the *un-guarded* line — so the patched world was driving the **live** block. The same class of error as the live-casualty probe's first draft (a check that cannot tell its subject from its neighbour). Fixed by anchoring on the guard's own first line and asserting **adjacency** to the counting line.
+3. **A question asked of the wrong world:** the branch drives first ran against the LIVE book, so the guard read the in-flight `R4` d7 (announced, unclosed) and correctly declined to fire — the rehearsal was asking about a world it had not built yet. Fixed by building the throwaway book **first**, and the runner's own stdout is captured in the receipt so a reader can see which settlement path priced each loss.
+4. **A name collision:** the harness exec'd the helper's source into the same namespace it had injected the book-bound callable into, silently shadowing it — extracting text faithfully and then overwriting the thing it had just built. The patched world now asserts `guard_fired` **and** the branch's own reference to the helper rather than trusting the label.
+
+Named conservative decision, so a reader can disagree: a pair closed by a hand `reconciled` line is **not** counted as a settled casualty — reconciliation happens BETWEEN drives, so meeting one mid-drive means the book moved under the phase, which is a reason to look. Same direction as the runner's classifier for a local defect (W8).
+
+### Receipts and discipline
+
+Kernel re-read after the new instrument: **PROVEN — 15 proven / 0 not proven / 0 waived** (no manifest edit: the abort policy is not a gate lifecycle state, and `TRANSPORT_OR_TIMEOUT_CASUALTY` keeps its eight fixture worlds plus the live traversal). Discipline proven four ways: every `Path.write_text` watched (none during the worlds); every ledger append's **target path** watched (18/18 to the throwaway file, the count asserted **non-zero** as well as unanimous, so a detector that is asleep cannot read as a clean book); driver, runner, `spend_ledger.jsonl`, 15 recorder blocks and 67 counters byte-identical before and after; `SPEND_LEDGER` restored to the live book. No bar, threshold, endpoint, verdict mapping, arm, `N`, geometry, model, timeout, budget or seal change; `EXP-007`…`EXP-013` untouched and unread.
+
+### Next
+
+Let B2 run — 8 draws left (`R4` d8–d15). At the quiet boundary: land the 8-line guard plus the helper in `drive_exp014.py`, and re-run this rehearsal's assertions against the **live** file. Then the registered tail: reconciler + records auditor → `--score` → the frozen gate **once** → `results.md` → `SYN-014`. If another provider death lands before the boundary, the CURRENT policy counts it: a second consecutive one aborts B2, and the relaunch is what carries the repair. Still fenced: `HYP-018` scaling, `HYP-021`'s cap sweep, cross-attempt transfer, `C0`, the calibration/predictor test, the reclaim round, `EXP-012` cohort 2.
+
+**Mood:** four bugs in one file and every one of them was mine — the anchor that could not tell the guard from the line it guards, the world I asked a question about before building it, the name I overwrote one line after binding it, and the refusal my own repair would have swallowed. The only reason any of them is written down instead of smoothed over is that the worlds fail loudly when the rehearsal lies about itself. A policing change is exactly the kind that should be hardest to sneak through. 🐜⚖️🔌
