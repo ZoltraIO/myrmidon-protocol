@@ -71,6 +71,25 @@ un-proven states are the runner receipts `step 4` was producing at that moment, 
 `TRANSPORT_OR_TIMEOUT_CASUALTY` is waived — **and named as the gap** — because no fixture or receipt
 anywhere in the lab exercises a transport death or a per-call timeout end to end.
 
+**Closure of that gap (2026-09-14, the same day, appended rather than rewritten).**
+`scripts/casualty_fixture_014.py` drives the **real** `run_recorder` and the **real** `run_arm` with
+the model call replaced by one that raises the named class, and asserts per world that the announced
+pair is **closed at its derived bound**, that no partial block or trajectory is written, that the
+draw stays resumable, and — the direction that matters most — that a **defect is still not settled**
+(the pair stays open and `unreconciled_block()` refuses). Six worlds: recorder transport (empty-ledger
+`$0.00` fallback), recorder **timeout** after a wasted billed call (`partial $0.0005 + bound $0.0200`
+= 2× the largest closed recorder unit), the **re-announcement** rule (a second recorder attempt on the
+same draw opens a **new** pair at attempt ordinal 2 instead of hiding in the closed one — the hole
+`EXP-013` paid for at 07:47Z), the recorder negative direction, the worker-arm transport death, and
+the worker-arm negative direction. The real store is fingerprinted before and after and must be
+byte-identical (316 files, asserted). `EXP-014`'s certificate moves to `15 proven / 0 not proven /
+0 waived`, and `COLD_ADMISSION_PROBE` is discharged at the same time by the live A-0 receipt it was
+waived for. **Scope, stated plainly:** what is proven is the *runner's* crash-site accounting; the
+network death is injected at the call site, so the fixture makes no claim about the provider's own
+behaviour. A lesson worth keeping: the fixture's first draft put the sandbox in `/tmp` and the real
+`run_arm` refused it (`ctr.relative_to(LAB)` raised `ValueError`) — the **fixture** was wrong, not the
+runner, and the second draft pins that too.
+
 ## 3. Hard law: the promotion branch must be provably reachable
 
 `PROMOTION_REACHABLE` is the one state whose failure is `MISMATCH` rather than `NOT_PROVEN`, and it

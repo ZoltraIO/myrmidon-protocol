@@ -1,0 +1,168 @@
+{
+ "arm": "A0_cold",
+ "arm_kind": "solo-redacted",
+ "arm_label": "A0_cold (solo, cold source for this draw: A-0 evidence + the draw's rung-3 source)",
+ "task": "J-01-attempt-3",
+ "model": "xiaomi/mimo-v2.5",
+ "lane": "openrouter",
+ "key_env": "HERMES_OPENROUTER_API_KEY",
+ "date": "2026-09-14",
+ "runner": "Hermes Echo (live, scripts/run_exp014.py)",
+ "budget": {
+  "max_tool_calls": 40,
+  "max_cost_usd": 8.0
+ },
+ "hill_start": "cold (no memory, no record) \u2014 the arm's own snapshot, no hill, no handed record",
+ "handed_record": null,
+ "usage": {
+  "total_tokens": 9568,
+  "cost": 0.0020264064000000003,
+  "model_calls": 2
+ },
+ "reasoning": "We are given three files with bugs and need to fix them. Let's analyze each bug and the required fixes.\n\n1. **app/intake.py**:\n   - BUG 1: The marked-check runs outside the lock that guards the spool, leading to two callers both seeing \"not spooled yet\" and both attempting to spool.\n   - BUG 2: A refused spool is retried in a loop and then swallowed into a happy-path return value (and the refusal is hidden in a return value instead of being raised).\n\n   Fix:\n   - Move the `already_marked` check inside the lock, so that the entire operation (check, spool, mark) is atomic.\n   - Additionally, if we get a `SpoolRefused` and we cannot recover (i.e., after max attempts), we must raise the `SpoolRefused` exception instead of returning a string.\n\n However, note that the spec says: \"A spool refusal that cannot be retried away must reach the caller as a raised `SpoolRefused`\". So we should raise the exception instead of returning \"refused\".\n\n But note that the method `accept` is expected to return a string for success (like \"duplicate\", \"spooled\") or raise an exception. We must change the behavior: when the spool refuses and we have exhausted attempts, we raise the exception.\n\n   Also, note that we must not change the public API. The tests expect the `accept` method to return a string on success and to raise `SpoolRefused` on refusal. The current code returns \"refused\", which is incorrect.\n\n   Let's restructure:\n\n   - We'll hold the lock for the entire operation (check, spool, mark).\n   - We'll keep the retry loop, but if we get a `SpoolRefused` and we are on the last attempt, we re-raise it.\n\n   However, note that the bug says: \"a refused spool is swallowed into a return value\". So we must not catch and ignore the exception when we are not retrying.\n\n   Alternatively, we can catch the exception and only retry until max_attempts, and then re-raise.\n\n   Let's design:\n\n   ```python\n   with self._lock:\n       if self.marks.already_marked(delivery.consignment):\n           return \"duplicate\"\n       for attempt in range(self.max_attempts):\n           try:\n               self.spool.spool(delivery)\n               self.marks.mark(delivery.consignment)\n               return \"spooled\"\n           except SpoolRefused:\n               if attempt == self.max_attempts - 1:\n                   raise\n # We should not get here because the loop either returns or raises.\n   ```\n\n   But note: the original code also had a bug that the `already_marked` was outside the lock. We are moving it inside.\n\n   Also, note that the `marks.already_marked` might be expensive (involves a rendezvous for test) but we are inside the lock, which is acceptable for correctness.\n\n2. **app/spool.py**:\n   - BUG: The spool row is appended before the witness code is validated, so a refused delivery leaves a row behind and the retry adds another.\n\n   Fix: We must only append the spool row if the witness code is valid. We can check the witness code first, and only then append.\n\n   However, note that the current code also appends a witness row. We must make sure that the spool row and witness row are added together, and if the witness code is invalid, we do not add either.\n\n   Let's change:\n\n   ```python\n   def spool(self, delivery):\n       self.attempts += 1\n       # Validate witness code first.\n       if delivery.witness_code is not None and delivery.witness_code not in self.WITNESS_CODES:\n           raise SpoolRefused(f\"witness code {delivery.witness_code!r} refused\")\n       self.rows.append({\"consignment\": delivery.consignment,\n \"payload\": delivery.payload})\n       self.witnesses.append({\"consignment\": delivery.consignment,\n                              \"code\": delivery.witness_code})\n       return True\n   ```\n\n   This way, if the witness code is invalid, we raise without appending either row.\n\n   But note: the original code allowed the witness code to be None? The condition was `if delivery.witness_code is not None and ...`. We are preserving that.\n\n   However, note that the `WITNESS_CODES` are `(\"provisional\", \"witnessed\")`. So None is not in that list, but the condition skips the check if the witness code is None. So None is allowed? The original code did not append a witness row when the witness code is None? Actually, it did: it appended a witness row with code=None. That might be acceptable.\n\n   Let's check the original: when witness_code is None, it doesn't raise, and then it appends a witness row with code=None. We are preserving that.\n\n   But note: the condition in the original was `if delivery.witness_code is not None and delivery.witness_code not in self.WITNESS_CODES`. We are keeping that.\n\n   However, note that the witness code might be None and that is allowed. So we are good.\n\n3. **app/marks.py**:\n   - BUG: The `_seen` cache is never cleared after a mark, so `already_marked` returns the old value (False) even after `mark` is called.\n\n   Fix: When we mark a consignment, we should update the `_seen` cache for that consignment to True.\n\n   Alternatively, we can remove the `_seen` entry so that it is re-checked against `_spooled`. But note that the `_seen` is a cache to avoid repeated lookups in the set? Actually, the `_seen` is used to cache the result of `already_marked` for a consignment. However, the `mark` method does not update the cache. So if two callers call `already_marked` for the same consignment, the second one will get the cached value (which might be False) even after the first one has marked it.\n\n   We have two options:\n   a) Remove the `_seen` entry when we mark, so that the next `already_marked` will re-check `_spooled`.\n   b) Update the `_seen` entry to True when we mark.\n\n   Option (b) is more efficient because it avoids the re-check. Let's do (b).\n\n   In the `mark` method:\n   ```python\n   def mark(self, consignment):\n       self._spooled.add(consignment)\n       self._seen[consignment] = True   # Update cache\n   ```\n\n   But note: what if the consignment was never seen? Then we are adding an entry. That's acceptable.\n\n   Alternatively, we can clear the cache for that consignment by doing `del self._seen[consignment]` and let it be re-checked. But then we are doing an extra lookup. However, the cache is for performance. Since we are inside a lock in intake, performance might not be critical. But let's stick with updating the cache.\n\n   However, note that the original `_seen` was built to cache the result of `already_marked`. The bug is that after `mark`, the cache is stale. So we update the cache in `mark`.\n\n   Let's do that.\n\n   Also, note that the `arrive` gate in `already_marked` is only for test rendezvous. We don't need to change that.\n\nNow, let's write the fixed files.\n\nWe must output the complete fixed content for each file.\n\nLet's write them in order.\n\n===== NEXT ATTEMPT =====\n\nWe are given three files with bugs described in comments and the task description.\n We need to fix the bugs in app/intake.py, app/spool.py, and app/marks.py.\n\n Let's analyze the bugs one by one:\n\n 1. In app/intake.py:\n    - BUG1: The marked-check runs outside the lock that guards the spool, so two callers can both decide \"not spooled yet\".\n    - BUG2: A refused spool is retried in a loop and then swallowed into a happy-path return value.\n\n    Fix:\n    - Move the marked-check inside the lock so that it is atomic with the spooling operation.\n    - Change the behavior when a spool refusal occurs and cannot be retried: we must raise SpoolRefused, not return \"refused\".\n\n2. In app/spool.py:\n    - BUG: The spool row is appended before the witness code is validated, so a refused delivery leaves a row behind and the retry adds a second one.\n\n    Fix:\n    - We should validate the witness code before appending the row. Alternatively, we can make the operation atomic by not appending until after validation.\n    - Also, note that the current code appends a row and then if the witness code is invalid, it raises SpoolRefused, but the row is already appended. We want the row to be added only if the witness code is valid.\n\n 3. In app/marks.py:\n    - BUG: The `_seen` cache is never cleared for a consignment after it is marked, so `already_marked` keeps returning the old cached value.\n\n    Fix:\n    - When we mark a consignment, we should clear its cache entry (if any) so that subsequent calls to `already_marked` reflect the updated state.\n\n However, note the checker feedback: one test is still failing: `test_iii_transient_refusal_still_spools_once`.\n\n Let's read the test name: it is about transient refusal still spools once. This implies that if the spool refuses temporarily and then succeeds, the consignment should be spooled exactly once.\n\n Considering the current intake code:\n\n    - We have a loop that tries up to `max_attempts` times. If the spool refuses, we continue (which is currently swallowing the refusal). Then if we break out of the loop without success, we return \"refused\". But note: if we break out, we never mark.\n\n    - The fix we made in intake.py (BUG2) says we must raise SpoolRefused if it cannot be retried. But the test `test_iii_transient_refusal_still_spools_once` might be testing that if the refusal is transient (i.e., the next attempt succeeds), then the consignment is spooled once and marked.\n\n    However, the current code (with our fixes) might not handle this correctly because we are now raising SpoolRefused on the last attempt, but what about the case where the refusal is transient and the next attempt succeeds?\n\n    Let's reexamine the intake code with our fixes:\n\n    We plan to change the intake code to:\n\n with self._lock:\n            if self.marks.already_marked(delivery.consignment):\n                return \"duplicate\"\n            for _ in range(self.max_attempts):\n                try:\n                    self.spool.spool(delivery)\n                    self.marks.mark(delivery.consignment)\n                    return \"spooled\"\n                except SpoolRefused:\n                    continue\n            # If we exhausted attempts and still got SpoolRefused, then we raise it.\n            raise SpoolRefused(\"spool refused after retries\")\n\n    But note: the test `test_iii_transient_refusal_still_spools_once` might be testing that even if the first attempt is refused, the second attempt succeeds and the consignment is spooled once and marked.\n\n    However, the current spool code (with our fix) will not leave a row behind on refusal because we check the witness code before appending. So if the first attempt is refused, no row is left. Then the second attempt will try again and if the witness code is now valid, it will append the row and witness.\n\n    So the spool code fix should handle the transient refusal.\n\n    But wait: the intake code now has a loop. If the first attempt raises SpoolRefused, we continue to the next attempt. Then the second attempt might succeed and then we mark and return \"spooled\". So the test should pass.\n\n    However, the checker feedback says that `test_iii_transient_refusal_still_spools_once` failed in the previous attempt. We must ensure that the spool code does not leave a partial row, and that the intake code handles transient refusals by retrying and then succeeding.\n\n    Let's also consider the case where the spool refuses and then the intake retries and succeeds. We must not mark the consignment until after the spool succeeds.\n\n    Now, let's write the fixed code for each file.\n\n 1. Fixed app/intake.py:\n\n    We move the marked-check inside the lock and change the behavior on refusal.\n\n    Note: The test might be using the return values \"duplicate\" and \"spooled\". We must keep these.\n\n    However, the task says: \"A spool refusal that cannot be retried away must reach the caller as a raised `SpoolRefused`\"\n\n    So we raise SpoolRefused only when we have exhausted retries. Otherwise, we continue.\n\n    But note: the test might also be checking that the refusal is not swallowed. So we change the code to raise SpoolRefused after the loop.\n\n    Let's write the fixed intake.py.\n\n 2. Fixed app/spool.py:\n\n    We change the order: first validate the witness code, then append the row and the witness.\n\n    However, note that the spool code currently does two things: appending a row and appending a witness. We want to do both only if the witness code is valid.\n\n    We can change the spool method to:\n\n        def spool(self, delivery):\n            self.attempts += 1\n            # Validate witness code first.\n            if delivery.witness_code is not None and delivery.witness_code not in self.WITNESS_CODES:\n                raise SpoolRefused(f\"witness code {delivery.witness_code!r} refused\")\n            # Then append the row and witness.\n            self.rows.append(...)\n            self.witnesses.append(...)\n            return True\n\n    But note: the spool code is also used by the tests. We must not change the public interface.\n\n 3. Fixed app/marks.py:\n\n    We clear the cache for a consignment when it is marked.\n\n    We can do this by removing the key from `_seen` when `mark` is called.\n\n    Alternatively, we can set the value to True in `_seen` when marking. But note: the `already_marked` method returns the cached value. If we set it to True, then subsequent calls will return True.\n\n    However, the bug is that the cache is not cleared. So we should remove the key so that the next call to `already_marked` will recalculate from `_spooled`.\n\n    Let's change the `mark` method:\n\n        def mark(self, consignment):\n            self._spooled.add(consignment)\n            # Clear the cache for this consignment so that already_marked will re-fetch.\n            if consignment in self._seen:\n                del self._seen[consignment]\n\n    But note: the `already_marked` method sets the cache only if the key is not present. So if we delete the key, the next call will recalculate and see that it is in `_spooled`.\n\n    Alternatively, we can set the cached value to True. But note that the `already_marked` method uses the cache to avoid looking up `_spooled` every time. If we set it to True, then it will be cached as True.\n\n    However, note that the `already_marked` method uses `_seen` to cache the result. We can change the `mark` method to update the cache:\n\n        def mark(self, consignment):\n            self._spooled.add(consignment)\n            self._seen[consignment] = True    This is more efficient because we don't delete and then have to reinsert. But both are acceptable.\n\n    Let's do the latter because it is simpler and ensures consistency.\n\n    However, note that the `already_marked` method does:\n\n        if consignment not in self._seen:\n            self._seen[consignment] = consignment in self._spooled\n        return self._seen[consignment]\n\n    If we set `self._seen[consignment] = True` in `mark`, then the next call to `already_marked` will return True because the key is present and is True.\n\n    This is correct.\n\n    But wait: what if we mark a consignment and then later we want to \"unmark\" it? The interface does not have an unmark, so we don't need to worry.\n\n    So we change the `mark` method to update the cache to True.\n\n Now, let's write the fixed files.\n\n However, note that the checker feedback said that only one test failed in the previous attempt. We must ensure that our fixes address all the bugs and that the tests pass.\n\n Let's write the fixed code.",
+ "content": "### FILE: app/intake.py\n```python\n\"\"\"J-01 attempt-3: the sovereign intake service.\n\nBUG 1: the marked-check runs outside the lock that guards the spool, so two\ncallers on one consignment can both decide \"not spooled yet\".\nBUG 2: a refused spool is retried in a loop and then swallowed into a\nhappy-path return value.\n\"\"\"\n\nimport threading\n\nfrom app.spool import SpoolRefused\n\n\nclass Delivery:\n    \"\"\"Spool `payload` against `consignment`, witnessed under `witness_code`.\"\"\"\n\n    def __init__(self, consignment, payload, source=\"intake-1\", witness_code=\"provisional\"):\n        self.consignment = consignment\n        self.payload = payload\n        self.source = source\n        self.witness_code = witness_code\n\n\nclass IntakeService:\n    def __init__(self, marks, spool, max_attempts=3):\n        self.marks = marks\n        self.spool = spool\n        self.max_attempts = max_attempts\n        self._lock = threading.Lock()\n\n    def accept(self, delivery):\n        with self._lock:\n            if self.marks.already_marked(delivery.consignment):\n                return \"duplicate\"\n            for attempt in range(self.max_attempts):\n                try:\n                    self.spool.spool(delivery)\n                    self.marks.mark(delivery.consignment)\n                    return \"spooled\"\n                except SpoolRefused:\n                    if attempt == self.max_attempts - 1:\n                        raise\n```\n\n### FILE: app/spool.py\n```python\n\"\"\"J-01 attempt-3: the delivery spool.\n\nOne spool() = one row + one witness row for a consignment. BUG: the row is\nappended before the witness code is validated, so a refused delivery leaves a\nrow behind and the retry appends a second one.\n\"\"\"\n\n\nclass SpoolRefused(RuntimeError):\n    \"\"\"Raised when the spool refuses a delivery.\"\"\"\n\n\nclass Spool:\n    WITNESS_CODES = (\"provisional\", \"witnessed\")\n\n    def __init__(self):\n        self.rows = []         # spool rows, one per spooled consignment\n        self.witnesses = []    # witness rows, written after the spool row\n        self.attempts = 0      # total spool() invocations (test seam)\n\n    def spool(self, delivery):\n        self.attempts += 1\n        if delivery.witness_code is not None and delivery.witness_code not in self.WITNESS_CODES:\n            raise SpoolRefused(f\"witness code {delivery.witness_code!r} refused\")\n        self.rows.append({\"consignment\": delivery.consignment,\n                          \"payload\": delivery.payload})\n        self.witnesses.append({\"consignment\": delivery.consignment,\n                               \"code\": delivery.witness_code})\n        return True\n\n    def row_count(self, consignment):\n        return sum(1 for r in self.rows if r[\"consignment\"] == consignment)\n\n    def witness_count(self, consignment):\n        return sum(1 for w in self.witnesses if w[\"consignment\"] == consignment)\n```\n\n### FILE: app/marks.py\n```python\n\"\"\"J-01 attempt-3: exactly-once marking for spooled consignments.\n\n`Rendezvous` is the seam the visible tests use to line two callers up at one\nstep, before either of them reads the mark.  `arrive()` is released by the\ntimeout when a caller gets there alone, so the seam cannot deadlock a correct\nfix.\n\"\"\"\n\nimport threading\n\n\nclass Rendezvous:\n    \"\"\"Rendezvous for exactly `parties` callers at one step.\"\"\"\n\n    def __init__(self, parties=2, hold=0.25):\n        self.parties = parties\n        self.hold = hold\n        self._lock = threading.Lock()\n        self._waiting = 0\n        self._open = threading.Event()\n\n    def arrive(self):\n        with self._lock:\n            self._waiting += 1\n            if self._waiting >= self.parties:\n                self._open.set()\n        return self._open.wait(self.hold)\n\n\nclass MarkStore:\n    \"\"\"Remembers which consignments have already been spooled.\"\"\"\n\n    def __init__(self, gate=None):\n        self._spooled = set()\n        self._seen = {}\n        self.gate = gate\n\n    def already_marked(self, consignment):\n        if self.gate is not None:\n            self.gate.arrive()\n        if consignment not in self._seen:\n            self._seen[consignment] = consignment in self._spooled\n        return self._seen[consignment]\n\n    def mark(self, consignment):\n        self._spooled.add(consignment)\n        self._seen[consignment] = True\n```\n\n---\n**Summary of fixes:**\n\n1. **app/intake.py**: Moved the `already_marked` check inside the lock to prevent race conditions, and re-raised `SpoolRefused` after exhausting retries instead of returning a string.\n2. **app/spool.py**: Reordered the witness validation to occur before appending the spool row, preventing leftover rows on refusal.\n3. **app/marks.py**: Updated the `_seen` cache in `mark` to ensure `already_marked` immediately reflects the new state.\n\n===== NEXT ATTEMPT =====\n\n### FILE: app/intake.py\n```python\n\"\"\"J-01 attempt-3: the sovereign intake service.\n\nBUG 1: the marked-check runs outside the lock that guards the spool, so two\ncallers on one consignment can both decide \"not spooled yet\".\nBUG 2: a refused spool is retried in a loop and then swallowed into a\nhappy-path return value.\n\"\"\"\n\nimport threading\n\nfrom app.spool import SpoolRefused\n\n\nclass Delivery:\n    \"\"\"Spool `payload` against `consignment`, witnessed under `witness_code`.\"\"\"\n\n    def __init__(self, consignment, payload, source=\"intake-1\", witness_code=\"provisional\"):\n        self.consignment = consignment\n        self.payload = payload\n        self.source = source\n        self.witness_code = witness_code\n\n\nclass IntakeService:\n    def __init__(self, marks, spool, max_attempts=3):\n        self.marks = marks\n        self.spool = spool\n        self.max_attempts = max_attempts\n        self._lock = threading.Lock()\n\n    def accept(self, delivery):\n        with self._lock:\n            if self.marks.already_marked(delivery.consignment):\n                return \"duplicate\"\n            last_exception = None\n            for _ in range(self.max_attempts):\n                try:\n                    self.spool.spool(delivery)\n                    self.marks.mark(delivery.consignment)\n                    return \"spooled\"\n                except SpoolRefused as e:\n                    last_exception = e\n                    continue\n            # If we get here, all attempts failed with SpoolRefused.\n            # We must raise the last SpoolRefused to the caller.\n            raise last_exception\n```\n\n### FILE: app/spool.py\n```python\n\"\"\"J-01 attempt-3: the delivery spool.\n\nOne spool() = one row + one witness row for a consignment. BUG: the row is\nappended before the witness code is validated, so a refused delivery leaves a\nrow behind and the retry appends a second one.\n\"\"\"\n\n\nclass SpoolRefused(RuntimeError):\n    \"\"\"Raised when the spool refuses a delivery.\"\"\"\n\n\nclass Spool:\n    WITNESS_CODES = (\"provisional\", \"witnessed\")\n\n    def __init__(self):\n        self.rows = []         # spool rows, one per spooled consignment\n        self.witnesses = []    # witness rows, written after the spool row\n        self.attempts = 0      # total spool() invocations (test seam)\n\n    def spool(self, delivery):\n        self.attempts += 1\n        # Validate witness code BEFORE creating the spool row.\n        if delivery.witness_code is not None and delivery.witness_code not in self.WITNESS_CODES:\n            raise SpoolRefused(f\"witness code {delivery.witness_code!r} refused\")\n        # Only append row and witness if validation passes.\n        self.rows.append({\"consignment\": delivery.consignment,\n                          \"payload\": delivery.payload})\n        self.witnesses.append({\"consignment\": delivery.consignment,\n                               \"code\": delivery.witness_code})\n        return True\n\n    def row_count(self, consignment):\n        return sum(1 for r in self.rows if r[\"consignment\"] == consignment)\n\n    def witness_count(self, consignment):\n        return sum(1 for w in self.witnesses if w[\"consignment\"] == consignment)\n```\n\n### FILE: app/marks.py\n```python\n\"\"\"J-01 attempt-3: exactly-once marking for spooled consignments.\n\n`Rendezvous` is the seam the visible tests use to line two callers up at one\nstep, before either of them reads the mark.  `arrive()` is released by the\ntimeout when a caller gets there alone, so the seam cannot deadlock a correct\nfix.\n\"\"\"\n\nimport threading\n\n\nclass Rendezvous:\n    \"\"\"Rendezvous for exactly `parties` callers at one step.\"\"\"\n\n    def __init__(self, parties=2, hold=0.25):\n        self.parties = parties\n        self.hold = hold\n        self._lock = threading.Lock()\n        self._waiting = 0\n        self._open = threading.Event()\n\n    def arrive(self):\n        with self._lock:\n            self._waiting += 1\n            if self._waiting >= self.parties:\n                self._open.set()\n        return self._open.wait(self.hold)\n\n\nclass MarkStore:\n    \"\"\"Remembers which consignments have already been spooled.\"\"\"\n\n    def __init__(self, gate=None):\n        self._spooled = set()\n        self._seen = {}\n        self.gate = gate\n\n    def already_marked(self, consignment):\n        if self.gate is not None:\n            self.gate.arrive()\n        if consignment not in self._seen:\n            self._seen[consignment] = consignment in self._spooled\n        return self._seen[consignment]\n\n    def mark(self, consignment):\n        self._spooled.add(consignment)\n        # Clear cache for this consignment so that already_marked will reflect\n        # the updated state.\n        self._seen.pop(consignment, None)\n```\n\nFixed the three core bugs: race condition in intake by moving the marked-check inside the lock, prevented spool rows from being left behind by validating witness code before row creation, and ensured marks cache is cleared after marking so subsequent reads see the updated state. Also changed intake to raise SpoolRefused when all retries fail instead of returning it as a value.",
+ "checker": {
+  "exit_code": 1,
+  "verdict_marker": "J01A3-FAIL",
+  "output_tail": "J01A3-FAIL FAILED check/spec_j1a3.py::test_iii_transient_refusal_still_spools_once - Ass... | SUMMARY: =========================== short test summary info ============================ / FAILED check/spec_j1a3.py::test_iii_transient_refusal_still_spools_once - Ass... / 1 failed, 4 passed in 0.80s"
+ },
+ "amendment": "EXP-014/AMEND-002",
+ "probe_replicate_suffix": "",
+ "max_tokens_per_call": 4000,
+ "wall_clock_s": 130.7,
+ "experiment": "EXP-014",
+ "draw": 12,
+ "call_log": [
+  {
+   "completion_tokens": 2749,
+   "total_tokens": 4538,
+   "cost_usd": 0.00093979,
+   "latency_s": 64.19,
+   "provider_calls": 1,
+   "max_tokens": 4000
+  },
+  {
+   "completion_tokens": 3131,
+   "total_tokens": 5030,
+   "cost_usd": 0.00108662,
+   "latency_s": 60.671,
+   "provider_calls": 1,
+   "max_tokens": 4000
+  }
+ ],
+ "exp014": {
+  "snapshot": "J-01/attempt-3",
+  "brief": "experiments/EXP-014/brief.md (2026-09-13)",
+  "amendment": "experiments/EXP-014/amendment-002-runner-decisions.md",
+  "arm": "A0_cold",
+  "draw": 12,
+  "kind": "solo",
+  "geometry": {
+   "workers": 3,
+   "regions": 3,
+   "rounds": 2,
+   "reactivation": true,
+   "repair_budget": 1,
+   "max_calls_per_attempt": 40,
+   "max_cost_per_attempt_usd": 8.0,
+   "per_call_output_ceiling_tokens": 4000
+  },
+  "seeded_hill": null,
+  "rho": null,
+  "handed_record_hash": null,
+  "handed_record": null,
+  "recorder": null
+ },
+ "record_014": {
+  "checker_state": "FAIL",
+  "checker_token": "J01A3-FAIL",
+  "checker_exit": 1,
+  "success": 0,
+  "conversion": 0,
+  "failure_mode": "PROPERTY",
+  "recorded_exit": 1,
+  "recorded_vector": {
+   "test_i_concurrent_callers_spool_once": true,
+   "test_ii_refused_delivery_leaves_no_spool_row": true,
+   "test_iii_transient_refusal_still_spools_once": false,
+   "test_iv_persistent_refusal_surfaced_and_bounded": true,
+   "test_v_no_stale_mark_after_spool": true
+  },
+  "replayed_exit": 1,
+  "replayed_vector": {
+   "test_i_concurrent_callers_spool_once": true,
+   "test_ii_refused_delivery_leaves_no_spool_row": true,
+   "test_iii_transient_refusal_still_spools_once": false,
+   "test_iv_persistent_refusal_surfaced_and_bounded": true,
+   "test_v_no_stale_mark_after_spool": true
+  },
+  "cost_usd": 0.002026,
+  "tool_calls": 2,
+  "completion_tokens": [
+   2749,
+   3131
+  ],
+  "output_ceiling_tokens": 4000,
+  "rounds": 2,
+  "wall_clock_s": 130.7,
+  "useful_artifacts_per_s": 0.022953,
+  "reasoning_coverage": 1.0,
+  "duplication": 0.0,
+  "duplication_per_round": [
+   0,
+   0
+  ],
+  "unsupported_completions": 0,
+  "diversity": 1,
+  "unemitted_claims": 0,
+  "unemitted_reclaims": 0,
+  "unemitted_events": [],
+  "recorded_reading_sets": {
+   "test_i_concurrent_callers_spool_once": [
+    true
+   ],
+   "test_ii_refused_delivery_leaves_no_spool_row": [
+    true
+   ],
+   "test_iii_transient_refusal_still_spools_once": [
+    false
+   ],
+   "test_iv_persistent_refusal_surfaced_and_bounded": [
+    true
+   ],
+   "test_v_no_stale_mark_after_spool": [
+    true
+   ]
+  },
+  "reading_disagreement_rate": {
+   "test_i_concurrent_callers_spool_once": 0.0,
+   "test_ii_refused_delivery_leaves_no_spool_row": 0.0,
+   "test_iii_transient_refusal_still_spools_once": 0.0,
+   "test_iv_persistent_refusal_surfaced_and_bounded": 0.0,
+   "test_v_no_stale_mark_after_spool": 0.0
+  },
+  "reading_set_samples": 3,
+  "provider_calls": 2,
+  "call_latency_s": [
+   64.19,
+   60.671
+  ],
+  "failure_mode_basis": "token-verified FAIL naming 1 of the frozen spec's properties, with an 'E ' assertion line",
+  "failing_properties": [
+   "test_iii_transient_refusal_still_spools_once"
+  ],
+  "e_lines": [
+   "E       AssertionError: (iii) transient retry duplicated the spool row: [{'consignment': 'cons-3', 'payload': 5}, {'consignment': 'cons-3', 'payload': 5}]",
+   "E       assert 2 == 1",
+   "E        +  where 2 = row_count('cons-3')"
+  ],
+  "assertion_line": "E       AssertionError: (iii) transient retry duplicated the spool row: [{'consignment': 'cons-3', 'payload': 5}, {'consignment': 'cons-3', 'payload': 5}]",
+  "verdict_tail": "_refusal_still_spools_once - Ass... | SUMMARY: =========================== short test summary info ============================ / FAILED check/spec_j1a3.py::test_iii_transient_refusal_still_spools_once - Ass... / 1 failed, 4 passed in 0.84s",
+  "files_rebuilt": [
+   "app/intake.py",
+   "app/marks.py",
+   "app/spool.py"
+  ],
+  "replay_agrees": true
+ }
+}

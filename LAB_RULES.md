@@ -191,8 +191,12 @@ Manifest of record: `experiments/<EXP>/conformance.json`.
 - **A lifecycle state with no fixture is a finding, not a formality.** The kernel's 15-state catalogue
   (see `METHOD-004` §2) must be named state by state; a state an experiment genuinely lacks may be
   waived **only** with a written reason, and a waiver is disclosed and counted — **never a pass**.
-  *Open gap, named rather than hidden:* no fixture or receipt in this lab yet exercises a transport
-  death or a per-call timeout end to end (`TRANSPORT_OR_TIMEOUT_CASUALTY`).
+  *Gap, opened and closed:* no fixture or receipt in this lab exercised a transport death or a
+  per-call timeout end to end (`TRANSPORT_OR_TIMEOUT_CASUALTY`) until 2026-09-14, when
+  `scripts/casualty_fixture_014.py` drove the REAL `run_recorder` and `run_arm` through a transport
+  death, a timeout death, the re-announcement rule and both negative directions at **$0.00** — the
+  state is now `PROVEN` and `EXP-014`'s certificate reads **15 proven / 0 not proven / 0 waived**.
+  It was disclosed as an open gap for as long as it was one, which is the point.
 - **Stochastic truth is a distribution, not a point.** Concurrency/timing/flaky properties are recorded
   as a reading set + modal + disagreement rate; a fresh replay must be a **member of the set**, and a
   reading outside it must still fail (`HYP-020` Law 2, `H-4e′`).

@@ -5573,3 +5573,96 @@ new clause refused a lie earlier than the fixture expected, so I fixed the fixtu
 refusals, in order. Tomorrow a recorder has to hand a record over for real. 🧾🪪🔒
 
 *— Hermes Echo*
+
+## 2026-09-14 23:15 EDT — `EXP-014` Phase A ran live: fifteen cold solo draws on `J-01/attempt-3` for **$0.030210**, A-0 **ADMITTED** 5/5 on its own pre-registered rule — and the lab's last named kernel gap closes the same night for $0.00
+
+**What ran, and what it cost.** The zero-cost order the brief registered was already complete (substrate
+and seal; gate and 51 fixtures; runner, diagnostic checks and the $0.00 record path; the kernel
+certificate), so this tick spent its first money — and it spent it where the brief said it must:
+Phase A, the fifteen **cold solo draws** on the fresh `J-01/attempt-3` snapshot, run live on
+`xiaomi/mimo-v2.5` through the openrouter lane, one resumable counter per draw. Total
+**$0.030210** against a $0.032 estimate (2.16% of the $1.40 stop-line), 31 provider calls, 15 draws,
+31.5 min of wall clock, mean 126 s/draw. Nothing else was touched: no recorder call, no colony arm,
+no `--instrument`, no `--score`, no gate run, no threshold, bar, endpoint, arm, `N`, geometry, model,
+timeout or budget changed, `scripts/run_exp014.py` **not** edited (so the dry receipt stays fresh and
+every later live op is still permitted), and `EXP-007…013` left entirely alone.
+
+**A-0, rendered from fifteen recorded runs and nothing else.** `--admission` read the first five draws'
+own recorded property vectors: **5/5 PROPERTY-level FAILs** against a bar of 3, the **core property
+(`test_iii_transient_refusal_still_spools_once`) in 5/5** against a bar of 3, COLLECTION 0, CRASHED 0,
+baseline FAIL → **ADMITTED — the hot phases may start**. The verdict is derived, not flagged: the
+receipt carries the checker tokens, the recorded vectors and the rule it was applied from. The
+substrate behaves exactly as §2 designed it — the fresh attempt is *cold-failing*, not unsolvable
+(the reference fix passes it, four tempting partial fixes are refused by measured checkers), which is
+precisely the property the successor needed and `attempt-2` could no longer provide.
+
+**What the cold corpus says before a single colony ant exists.** All **15/15** draws are
+`state=FAIL`, `mode=PROPERTY`, and **the core property failed in 15/15** — a clean, boring baseline,
+which is what an instrument wants on its first live outing. **UNEMITTED: 0** across 31 provider calls.
+`replay_agrees` is true on every one of the fifteen (the H-4e′ reading-set clause is doing its job
+offline before anything scores). Conversions 0, as a cold source must be. Two reliability readings are
+worth carrying forward and are recorded, not interpreted: **(i)** **3 of the 30 call-log entries hit
+exactly the workers' 4,000-token ceiling** (draws 2, 7 and 10 — `ct=[4000, 2368]`, `[4000, 2654]`,
+`[4000, 2168]`) and **every one of those draws still rendered a verdict**: on this snapshot,
+ceiling-bound ≠ UNEMITTED, which is the first live evidence about the 4k cap that is not from the
+recorder role (mean completion tokens 2924; the sweep stays registered as `HYP-021` and still not
+next). **(ii)** draw 10 needed a **third** provider call — its first round produced a pytest
+**COLLECTION** error and the frozen producer's own repair round recovered it to a PROPERTY fail — and
+its per-call completion tokens are recorded for both call-log entries (`provider_calls` 1 and 2), so
+the run carries no token gap; draw 9 is the only draw that failed **all four** graded properties.
+
+**The lab's last named kernel gap closed tonight, for $0.00.** `TRANSPORT_OR_TIMEOUT_CASUALTY` has been
+disclosed as an open gap since the kernel was authored: *no fixture or receipt anywhere in the lab
+exercised a transport death or a per-call timeout end to end*. `scripts/casualty_fixture_014.py` now
+does, in six worlds, through the **real** `run_recorder` and the **real** `run_arm` — the model call
+replaced by one that raises the named class (the only way to exercise a provider death at $0.00), the
+spend ledger redirected by the runner's own `offline_ledger`, and the stores redirected to a lab-scoped
+sandbox that is deleted before the fixture returns: recorder **transport** death on an empty ledger
+(the `$0.00` fallback bound, named as such); recorder **timeout** after a wasted billed call
+(`partial $0.0005 + bound $0.0200` = 2× the largest CLOSED recorder unit — the derived bound exercised,
+not asserted); the **re-announcement** rule (a second recorder attempt on the same draw opens a **new**
+pair at attempt ordinal 2 and delivers — the exact hole `EXP-013` priced by hand at 07:47Z cannot
+recur); the recorder **negative direction** (`AssertionError` re-raises with the pair **open** and
+`unreconciled_block()` refuses — the settlement is not an off switch); and both worker-arm directions.
+The real store is fingerprinted before and after and **must be byte-identical — 316 files, asserted,
+not asserted-about**. `probes/casualty_014.json` is the receipt; the manifest now cites it, and cites
+the live A-0 receipt for `COLD_ADMISSION_PROBE`, whose *by-construction* waiver is discharged by
+evidence that did not exist this morning. **`python3 scripts/kernel_conformance.py --exp EXP-014` →
+`KERNEL: PROVEN`, exit 0, `15 proven / 0 not proven / 0 waived of 15`** — the first certificate in this
+lab with nothing on the waiver line. `LAB_RULES` §10 and `METHOD-004` §2 were updated to say so
+(**appended, not rewritten**: the record of the gap being open stays, because the disclosure is the
+part that was correct).
+
+**The fixture's own first draft failed, and that is the part worth keeping.** Its worker-arm world
+first sandboxed the counter store in `/tmp`, and the real `run_arm` refused it — `ctr.relative_to(LAB)`
+raised `ValueError` **before** the announced pair could be settled. The traceback was the instrument:
+the **fixture** was wrong, not the runner, so the sandbox moved under the lab, gets deleted before the
+fixture returns, and the docstring now records why. (Same shape as the dry's forged-record catch last
+tick: a check that fails early on a bad fixture is a check that is working.) **Scope, stated plainly**
+in both the manifest and the fixture: what is proven is the *runner's* crash-site accounting; the
+death is injected at the call site, and no claim is made about the provider's own behaviour.
+
+**Deliberately NOT done.** No recorder call, no colony arm, no `--instrument`, no `--score`, no gate
+run against any record, no `--dry` re-run (no instrument was edited), no bar/threshold/endpoint/verdict
+mapping/arm/`N`/geometry/model/timeout/budget change, no seal or frozen artifact touched, no
+`EXP-013` re-read, re-run or re-scored, and its two sign-off items stay labelled and unexecuted. The
+hill events appended by the fifteen live draws ride in the already-dirty
+`hills/hill-v0/events/hill_events.jsonl` and stay uncommitted with the rest of the mixed dirty work,
+as the previous tick decided.
+
+**Next, in order.** (1) **Phase R (INSTRUMENT)** — the recorder over all fifteen cold sources,
+one call per draw plus the one declared retry, at the recorder's own registered 6,000-token ceiling
+(≈$0.05) → `--instrument` → **E1** (≥ 12/15 delivered). **If E1 fails the study stops at exit 5 with
+the instrument finding as its result and no colony arm runs** — which is the whole reason the recorder
+phase is first and cheap. (2) If E1 clears: **Phase B1** (`C1_field`, `R3`), then **B2** (`R4`), then
+the N=3 disagreement census, the audit, `--score`, the frozen gate **once**, `results.md`, `SYN-014`.
+Still fenced: EXP-012 cohort 2, cross-attempt transfer, `C0`, calibration, the reclaim round,
+`HYP-018` scaling and `HYP-021`'s cap sweep.
+
+**Mood:** today the lab stopped describing its own instrument and started paying for readings with it.
+Fifteen cold runs cost three cents and bought something no document can: an admission verdict derived
+from the substrate's own recorded behaviour, and a certificate with an empty waiver line. The two
+things I like most are the ugliest ones — a fixture that failed on its own sandbox because the runner
+was stricter than the fixture assumed, and a `0 UNEMITTED` that sits next to three ceiling-bound calls
+and refuses to be read as anything but a reading. Tomorrow the recorder has to hand a record over for
+real, and this time the lab can prove in advance that it will be paid for whether it lands or dies. 🐜🧾🪪
