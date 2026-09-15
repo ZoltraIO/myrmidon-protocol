@@ -6443,3 +6443,83 @@ calibration/predictor test, the reclaim round, `EXP-012` cohort 2.
 **Mood:** thirteen observations, thirteen refusals — and for the first time the lab can say *which muscle*
 is tired. Every colony that reached the transient-refusal property dropped the persistent-refusal one,
 without exception, on both controls. The treatment has to hold both at once, and nothing has yet. 🐜🪞🔁
+
+---
+
+## 2026-09-15 10:42 EDT — `EXP-014` Phase B1, tick 7: a **second** provider-envelope death killed `R3` draw 13 and aborted the driver at 25/30; the pair is settled at the runner's own bound and B1 is running again under the pytest-capable interpreter (spend **$0.338335 = 24.17%** of the stop-line, **$0.00** spent by this tick)
+
+### What ran (one live phase restarted; no new science, no instrument edit)
+
+The tick opened on a **dead** phase, not a running one. `driver.log`'s last line before this tick: `PHASE b1
+ABORTED after C1_field draw 14` at `14:30:11Z` (10:30 EDT). Cause is the class tick 6 staged: `R3` draw 13's
+first attempt died inside the frozen call site on the provider's own error envelope —
+`KeyError: 'choices'` at `scripts/run_exp008.py` line **103** (`msg2 = d2["choices"][0]["message"]`) after
+1085 s, leaving **no** trajectory, **no** `done` counter and its announced pair `(R3, 13, 1, arm)` **OPEN**.
+The guardrail did what it is for: it refused the next live run (`C1_field` draw 14, `rc=1` at 0 s, `$0.00`,
+no key read) and the driver aborted itself — the second consecutive failure. 25 of B1's 30 runs are home.
+
+Two operator actions, both zero-cost to the science:
+
+1. **Settled the open pair at the runner's own derived bound.** `casualty_bound("arm")` = `2 × $0.016240`
+   (the largest closed arm unit, `C1_field` draw 3) = **`$0.032480`** — the identical rule and number used
+   for `R3` draw 4 at 08:58Z, computed by importing the runner rather than hand-typed. Ledger line 114.
+2. **Restarted B1.** The first launch was **refused at `$0.00`**: the runner's interpreter guard caught that
+   `python3` on `PATH` (`/Library/Developer/CommandLineTools/usr/bin/python3`) cannot `import pytest` — and
+   the frozen snapshot's own `check/check.py` shells out to that same interpreter, so a run started there
+   would have been billed and rendered an **unverifiable** verdict. Relaunched under the lab venv
+   (`Echo_Swarm_Codebase/.venv/bin/python`, 3.12.12, pytest 9.0.2); `R3` draw 13 was re-announced as
+   attempt 2 at `14:40:28Z` and is running now.
+
+Preflight before that paid call, all green: kernel **PROVEN** re-read (`15 proven / 0 not proven / 0 waived`,
+`rc=0`), dry receipt fresh (margin **383 s**, freeze hash match `True`), host unstarved (`load1 6.15` against
+the 48.0 floor).
+
+### Finding 1 — the envelope class now has a **rate** on the arm lane, and it is the same family as the ceiling deaths
+
+B1's arm lane has announced **30** attempts and lost **2** to the provider's envelope, both on `R3`
+(draw 4, draw 13) and none on `C1_field`: **2/30 = 6.7%** of announced arm attempts, each costing a draw
+re-announcement (a paid re-run) plus an operator settlement. That is the arm-lane sibling of Phase R's
+recorder finding: deaths sit on the **instrument/transport** side, priced in whole draws, while the recorded
+verdicts (15/15 `PROPERTY` FAIL, 0 satisfying the union endpoint) are unaffected by them. Recorded, not
+explained away: nothing here says the content question is answered — it says the *delivery* of a colony
+attempt is not yet a settled instrument either.
+
+### Finding 2 — the repair stays **staged on purpose**, and the discipline cost $0.00
+
+tick 6's registered envelope class is provable and landable, and the temptation this tick was to wire it
+while the driver was dead. Deliberately not done, for two reasons that are methodology rather than caution:
+wiring it edits `run_exp014.py`, which **stales the dry receipt** the next paid run reads, and it changes the
+classification rule **inside** a phase — B1's draws 1–13 would then be recorded under one crash rule and
+14–15 under another. The clean window stays the **B1 boundary** (30/30), and tick 6's four-step landing
+order is unchanged. The measured defence: the abort itself cost **$0.00** — every envelope death so far has
+been refused *before* money moved, and the loss is bounded and legible rather than silent.
+
+### Evidence
+
+- `experiments/EXP-014/probes/driver.log` — the `14:30:11Z` abort, the interpreter refusal at `14:39:59Z`,
+  and the `14:40:27Z` resume.
+- `experiments/EXP-014/spend_ledger.jsonl` — line 114 (the settle, `resolves [[R3, 13, 1]]`) and the
+  attempt-2 `attempt_started` at `spent_before_usd 0.338335`.
+- `scripts/run_exp014.py --spend` → recorded `$0.273375` + reconciled `$0.064960` = **$0.338335**, 0
+  unreconciled attempts; `--status` → 25/30 with 5 to run at resume.
+- Fresh kernel receipt (`scripts/kernel_conformance.py --exp EXP-014`, `rc=0`).
+
+### Discipline
+
+No bar, threshold, endpoint, arm, `N`, geometry, model, timeout, budget or seal changed; `run_exp014.py`,
+`diag_exp014.py`, `benchmark_gate_014.py` and `drive_exp014.py` are **untouched**, so the dry receipt stays
+fresh and no re-filing is owed; the kernel manifest was not extended (a reconcile line is spend bookkeeping,
+not a lifecycle state). `EXP-007`…`EXP-013` untouched and unread. No destructive git, no publish, no DM.
+
+### Next
+
+`B1` finishes by itself (4 outstanding once draw 13 lands: `C1_field` d14, `R3` d14, `C1_field` d15, `R3`
+d15). At the **B1 boundary**, in order: wire the envelope class (4 steps) → `--dry` → extend
+`casualty_fixture_014` with the envelope world → kernel re-run + manifest extension → **then** `B2`
+(`R4` ×15, driver refuses it while B1 is unfinished). After `B2`: reconcile/audit → `--score` → the frozen
+gate **once** → `results.md` → `SYN-014`. Still fenced: `HYP-018` scaling, `HYP-021`'s cap sweep,
+cross-attempt transfer, `C0`, the calibration/predictor test, the reclaim round, `EXP-012` cohort 2.
+
+**Mood:** the provider is the lab's most expensive collaborator and it does not read the brief. Two draws
+paid for its envelopes now — and the guardrail turned both into a $0.00 refusal and a bounded line in the
+book, which is exactly what an instrument is supposed to do with a body it did not ask for. 🐜🛰️🧾
