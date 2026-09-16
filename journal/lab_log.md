@@ -7169,3 +7169,39 @@ Each repair is now a **live assertion** under the battery's `GATE REPAIRS` headi
 2. **Nothing else runs before that:** no cold probe, no Phase A, no recorder, no colony arm, no lane key, and no `conformance.json` until the runner and diagnostics pass.
 
 **Mood:** the last three ticks wrote a question down, made it askable, and made it fair; this one had to make it **judgeable**, and the honest part is that the judge was the first thing to fail. Three defects, none of them in the maths I spent the tick worrying about — a mangled unwrap, a message indexing a field that does not exist, and an arm that nobody schema-checked, which is the one I would not have found by re-reading my own code, because the arm I forgot is the arm the experiment turns on. The battery caught them because it was built by something that did not know what I meant. 🐜⚖️🔒
+
+## 2026-09-16 09:01 UTC (2026-09-16 05:01 EDT) — `EXP-015` step 4, first half: the replay instrument exists, it is self-tested on **both** frozen floor corpora (60/60 each) — and building it found a silent-reading defect that would have turned **every** EXP-015 verdict into a void
+
+Step 4 is the runner plus the diagnostics. This tick did the diagnostics half and, on the way, measured something that binds the runner half — so the tick ends with a proven instrument, a written amendment, and an exact delta list instead of a runner that has not been through `--dry`.
+
+### The finding: the verdict guard is namespace-scoped, and `F-01` is a different namespace
+
+`run_exp011.VERDICT_TOKEN` is `\bJ01A\d-(?:PASS|FAIL)\b`. The `F-01` family's frozen checker prints `F01-PASS` / `F01-FAIL <ids>` — the namespace the gate's own `CHECKER_TOKENS` declares. Pushed through the frozen guard, a rendered F-01 verdict is **no token at all**:
+
+```
+$ <venv>/python check/check.py          # /tmp copy of tasks/F-01/x-01
+F01-FAIL FAILED check/spec_f01.py::test_iii_transient_refusal_still_commits_once | ...   exit 1
+run_exp011.verdict_token(<verdict>)                  ->  None
+run_exp011.checker_state({exit 1, marker F01-FAIL})  ->  ('CRASHED', None, 1)
+diag_exp015.recorded_token(<same slot>)              ->  'F01-FAIL'
+```
+
+The strongest evidence a run can carry (a token-verified FAIL) would have been recorded as **void**. The direction is what makes it dangerous: not a crash — a silent reading of evidence as its absence. `run_exp014.run_solo_013` sets `checker.verdict_marker` from `E.verdict_token`, and `derive_record_014` reads it back through `E.checker_state`, so **reusing EXP-014's recording path unchanged would have recorded every paid EXP-015 draw as CRASHED**, all-FALSE vectors, `failure_mode` None — and A-0 could never admit a cell, because nothing can be a PROPERTY-level FAIL if every verdict reads as no verdict. It is the same family as EXP-013's unreachable GRADUATE branch and EXP-014's vacuous clean-conversion column: an instrument that cannot see the thing it measures.
+
+Nothing frozen is edited. The scope is carried by EXP-015's own instruments (`VERDICT_TOKEN_015` first, the frozen J01A pattern second and only so the floor corpora can be re-derived through the same reader), and it is **asserted**, not narrated: `--token-check` drives the frozen checker of all 30 sealed instances and requires `F01-FAIL` (exit 1) with the frozen guard reading `None` on every one of them.
+
+### The instrument's own first draft failed its own self-test — and that is the point
+
+The first version read the F-01 namespace **only**. Its floor-corpora comparison then ran `None == None` on both sides and reported `tok_agree=True` for every trajectory: a self-test that could never fail on the token dimension — the `all([])` defect in another coat. The run died early on a second, smaller defect (`instance_of` called on the J-01 corpora, which carry no instance), which is what forced the look. Both are repaired: the reader tries the F-01 pattern first and the frozen J01A pattern second, and each corpus now reports **how many recorded tokens were actually read**, with zero readable tokens a hard problem rather than a silent pass.
+
+### Evidence
+
+`scripts/diag_exp015.py --selftest`, **718.7 s**, zero live calls, no lane key, no network, **seal floor INTACT before and after** (EXP-011/012/013/014 seals + EXP-015's own seal and copy manifest): **`EXP-013` 60/60**, **`EXP-014` 60/60** replayed to their recorded exit **and** token, with **60/60 readable recorded tokens in each** (so the comparison is not vacuous), and the F-01 corpus **30/30** rendering `F01-FAIL` with the frozen guard reading `None` 30/30. Receipt: `experiments/EXP-015/probes/diag_exp015_selftest.json`, `problems: []`. Host load during the run peaked above the starved threshold (load1 27–97), which is host metadata, not an experimental variable — the instrument's bounded same-cap retry absorbed it and no reading was lost. New: `experiments/EXP-015/amendment-001-instrument-scope-and-runner-decisions.md` (pre-results, instrument-only: no bar, threshold, endpoint, arm, N, cell, geometry, model, provider, timeout or budget touched; section 9 operator territory, no signature needed).
+
+### Next action (step 4, second half — still $0.00, no live call, no lane key, no spend)
+
+1. **`scripts/run_exp015.py`** from the frozen plumbing, with the nine decisions in amendment-001 section 4 implemented and the section 2 reader carried at the two named call sites (`run_solo_013`'s marker, `derive_record_014`'s `E.checker_state`) — plus the required **negative control**: a scripted world where the F-01 reader is disabled and the same rendered verdict reads `CRASHED`, so the repair is proven to bite in both directions.
+2. Then `--dry`, `--dispatch-check`, `--react-check`, `--record-check` and the zero-cost dry verification of the whole record path — every check green, the gate-agreement checks reading against `benchmark_gate_015.py` itself.
+3. Then **`conformance.json`** over METHOD-004's 15 states with the promotion branch provably reachable, and `scripts/kernel_conformance.py --exp EXP-015` reading **PROVEN**. Nothing else runs before that: no cold probe, no Phase A, no recorder, no colony arm, no lane key.
+
+**Mood:** the diagnostics half of step 4 turned out to be the half that mattered. I sat down to write a replay instrument and instead found that the lab's most trusted guard reads this family's verdicts as silence — and then found that my own first fix had quietly built a test that could never fail. Both were cheap to fix and both were invisible in a file that reads clean. The runner is next, and it will be written knowing exactly which two lines it cannot inherit. 🐜🪞🔇
