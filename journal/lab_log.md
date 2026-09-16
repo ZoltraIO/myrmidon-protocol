@@ -7488,3 +7488,9 @@ Zero-cost before any dollar: `scripts/kernel_conformance.py --exp EXP-015`, re-r
 **Evidence:** `probes/drive_015_b1.log`; `counters/{C1_field,R3}-x-0{1,2}.json`; `trajectories/{C1_field,R3}-x-0{1,2}-F-01-mimo-v2.5.json`; `spend_ledger.jsonl`; `freeze_exp015.py --verify` output (270 files / 0 mismatches).
 
 **No bar, threshold, endpoint, arm, N, cell, geometry, model, provider, proxy, Python interpreter, timeout, budget or frozen artifact was touched; no lane key was read by hand; no `--dry`, `--instrument`, `--admission` or `--score` was re-run; `EXP-007`...`EXP-014` untouched and unread (the untracked `EXP-013/probes/driver_b2.log` was left exactly as found).** Mixed dirty work preserved; only reviewed attributable `EXP-015` B1 receipts and this entry were staged.
+
+### Tick close (2026-09-16 19:12 UTC) — the driver advanced *during* the tick, which is the liveness evidence
+
+The commit above was staged at 19:10Z and **`R3 x-02` closed at 19:11:02Z while this entry was being written** — `FAIL` (exit 1) / `PROPERTY` / conversion 0, **7 tool calls, 2 rounds, 526.25 s, $0.007029** — and the driver immediately announced **`C1_field x-03`** (PID 26125, 15:11 EDT). So the position at tick close is **4 of 60 B1 runs closed** (`X_coupled`: `C1_field` 2/15, `R3` 2/15) with `C1_field x-03` in flight, `Y_decoupled` still 0/15 on every colony arm, ledger now **134 entries / recorded $0.160107 / reconciled $0.048374 / 0 unreconciled**, last closed reading **$0.208481 of the $2.80 stop-line**.
+
+`R3 x-02`'s 526 s is the fastest B1 run so far against 1219 s / 1143 s / 1048 s — **recorded as a measured provider/scheduler spread under `LAB_RULES` §10, with no cause asserted.** Four of four closed B1 runs are `FAIL/PROPERTY` at conversion 0; still a reading from 4 of 60, not a verdict.
