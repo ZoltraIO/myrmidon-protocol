@@ -918,6 +918,46 @@ def main():
         "never authored",
         lambda r: D(r, XC, 7)["rho"].__setitem__("properties", [f"{SPEC}::{MIRROR}"]))
 
+    # ====== the two POSITIVE directions the kernel's catalogue requires (METHOD-004 section 2) ====
+    # Added 2026-09-16, pre-results, before any live call and at $0.00: `UNEMITTED` and
+    # `STOCHASTIC_PROPERTY` need BOTH directions. The corpus already pinned the negative one for
+    # each (a count with no evidence is a schema error; a replay reading OUTSIDE its set fails).
+    # Without these two, "proven" would have meant "the failure direction is proven and the
+    # success direction is argued", which is exactly the vacuity METHOD-004 exists to catch.
+    def positive(name, why, mut):
+        res = build(base())
+        mut(res)
+        out.append((write(name, res, why, "GRADUATE"), "GRADUATE", ()))
+
+    def m_unemitted_itemised(r):
+        d = D(r, XC, 6)["hot"][CONTROL]
+        d["unemitted_claims"] = 1
+        d["unemitted_events"] = [{"tokens": 4000, "latency_s": 41.0, "cost_usd": 0.0021}]
+
+    positive("results_fixture_graduate_unemitted_itemised_claim.json",
+             "UNEMITTED, the POSITIVE direction: a worker that burned its per-call ceiling and "
+             "emitted nothing is a first-class counted claim carrying its own tokens/latency/cost, "
+             "and the corpus still reaches its verdict (X=11 Y=8 ADOPTs -> GRADUATE). The error "
+             "fixture pins the other direction: a declared count with no itemised evidence is a "
+             "schema error, exit 3 — a silent zero is not an option and neither is an asserted one.",
+             m_unemitted_itemised)
+
+    def m_h4e_member(r):
+        d = D(r, XC, 6)["hot"][CONTROL]
+        p = PROPS[0]
+        d["recorded_reading_sets"][p] = [True, False]     # k=3: two True, one False
+        d["reading_disagreement_rate"][p] = 0.333
+        d["replayed_vector"][p] = False                   # the replay read the MINORITY member
+
+    positive("results_fixture_graduate_h4e_readingset_member.json",
+             "H-4e' (STOCHASTIC_PROPERTY), the POSITIVE direction: the offline k=3 sampling "
+             "recorded the distinct readings [True, False] with the modal True (disagreement "
+             "0.333), and a fresh replay reading the MINORITY member PASSES — the clause is a "
+             "membership test, so an endpoint that is invariant is no longer refused for a "
+             "coin-flip property (EXP-013's H-4e cost it the whole run). The park fixture pins the "
+             "other direction: a reading OUTSIDE the set still fails.",
+             m_h4e_member)
+
     # the E1 contract itself: E1 clears, so the record is an ADMISSION CHECK, not a verdict.
     err("results_fixture_admission_e1_clears_colony_unrun.json",
         "E1 CLEARS in both cells but the colony read has not run: the gate must refuse a verdict "

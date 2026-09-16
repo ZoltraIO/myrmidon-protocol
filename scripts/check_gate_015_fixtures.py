@@ -120,6 +120,9 @@ EXPECTED = {
     # section 3.2 C-2 — one dose text, both directions
     "results_fixture_graduate_c2_dose_names_violated_property.json": "GRADUATE",
     "results_fixture_park_h4h_dose_contradicts_text.json": "PARK",
+    # METHOD-004 section 2 — the two POSITIVE directions the kernel's catalogue requires
+    "results_fixture_graduate_unemitted_itemised_claim.json": "GRADUATE",
+    "results_fixture_graduate_h4e_readingset_member.json": "GRADUATE",
 }
 
 # --------------------------------------------------------------------------------------------
@@ -172,6 +175,8 @@ CLAUSES = {
     "results_fixture_graduate_c1_whack_a_mole_every_draw.json": (),
     "results_fixture_graduate_c2_dose_names_violated_property.json": (),
     "results_fixture_park_h4h_dose_contradicts_text.json": ("H-4h",),
+    "results_fixture_graduate_unemitted_itemised_claim.json": (),
+    "results_fixture_graduate_h4e_readingset_member.json": (),
 }
 
 # Each of these must raise ValueError from evaluate() (schema error) and exit 3 from main().
