@@ -1,0 +1,172 @@
+{
+ "arm": "A0_cold",
+ "arm_kind": "solo-redacted",
+ "arm_label": "cold source (solo, no record, no hill; A-0 probe and the draw's rung-3 content source)",
+ "task": "x-12-F-01",
+ "model": "xiaomi/mimo-v2.5",
+ "lane": "openrouter",
+ "key_env": "HERMES_OPENROUTER_API_KEY",
+ "date": "2026-09-16",
+ "runner": "Hermes Echo (live, scripts/run_exp015.py)",
+ "budget": {
+  "max_tool_calls": 40,
+  "max_cost_usd": 8.0
+ },
+ "hill_start": "cold (no memory, no record) \u2014 the arm's own snapshot, no hill, no handed record",
+ "handed_record": null,
+ "usage": {
+  "total_tokens": 8970,
+  "cost": 0.00215296704,
+  "model_calls": 2
+ },
+ "reasoning": "We are given three files with bugs described. Let's fix each file one by one.\n\nFor app/handin.py:\n  BUG 1: The outstanding-check (duplicate check) is outside the gate, so two callers can both decide it's outstanding and both proceed.\n  BUG 2: A refused push is retried in a loop and then swallowed into a happy-path return value. Also, the refusal is returned as a string instead of raised.\n\nWe must fix:\n  - Move the duplicate check inside the gate so that two callers cannot both pass the check and push the same ticket twice.\n  - When the binder refuses and we have exhausted retries, we should raise BinderRefused (or let it propagate) instead of returning \"refused\".\n\nFor app/binder.py:\n  BUG: The row is appended before the stamp code is validated. So a refused push leaves a row behind and the retry adds another.\n\nWe must fix:\n  - Move the row append after the stamp code validation, or at least remove the row if the validation fails. But note: the row is part of a list and we don't have a transaction. The simplest fix is to validate the stamp code first, then append the row and the stamp. However, note that the row and stamp are two separate lists. We must ensure that if the stamp code is invalid, we don't append either.\n\nFor app/tab.py:\n  BUG: The `_seen` cache is never cleared after a record, so is_outstanding continues to return the old value (True) even after the ticket has been recorded.\n\nWe must fix:\n  - When a ticket is recorded (committed), we should remove it from `_seen` or update its value to False. Alternatively, we can clear the cache for that ticket.\n\nLet's plan the fixes:\n\n1. app/handin.py:\n   - We need to ensure the duplicate check and the binder push are atomic. So move the duplicate check inside the gate.\n   - We must not swallow the BinderRefused after max_tries. Instead, we should raise it.\n\n   However, note that the duplicate check must be done even in the case of a race. If two callers are both at the same time, only one should commit and the other should see that the ticket is no longer outstanding.\n\n   We can do:\n\n   with self._gate:\n        if self.tab.is_outstanding(submission.ticket):\n            return \"duplicate\"\n        for _ in range(self.max_tries):\n            try:\n                self.binder.push(submission)\n                self.tab.record(submission.ticket)\n                return \"committed\"\n            except BinderRefused:\n                continue\n        # After loop, we have exhausted retries. We should raise BinderRefused.\n        raise BinderRefused(\"Exhausted retries\")\n\n   But note: the problem says that when the binder refuses every time, we should raise an error. So we change the return to an exception.\n\n   Also, note that the duplicate check must be inside the gate so that two callers don't both pass the duplicate check and then both push.\n\n2. app/binder.py:\n   - Change the order: validate the stamp code first, then append the row and the stamp.\n\n   We can do:\n\n        self.attempts += 1\n        if submission.stamp_code is not None and submission.stamp_code not in self.STAMP_CODES:\n            raise BinderRefused(f\"stamp code {submission.stamp_code!r} refused\")\n        # Now we are sure the stamp code is valid, so append row and stamp.\n        self.rows.append({\"ticket\": submission.ticket,\n                          \"payload\": submission.payload})\n        self.stamps.append({\"ticket\": submission.ticket,\n                            \"code\": submission.stamp_code})\n        return True\n\n3. app/tab.py:\n   - We must clear the cache for a ticket when it is recorded. We can do:\n\n        def record(self, ticket):\n            self._committed.add(ticket)\n            # Clear the cache for this ticket so that is_outstanding returns False next time.\n            self._seen.pop(ticket, None)\n\n   Alternatively, we can set it to False. But note that the cache is a dictionary that maps ticket to a boolean (whether it was seen in _committed). After recording, it should be False (because it's now committed). However, the cache is only used to avoid repeated checks of the set. We can simply remove it so that the next call will check the set and get False.\n\n   We choose to remove it.\n\nLet's write the fixed files.\n\nNote: We must not change the public API (class names, function signatures). We are only fixing bugs.\n\nWe'll output the fixed content for each file.\n\n===== NEXT ATTEMPT =====\n\nWe are given the current file contents and the bug descriptions. We need to fix all the bugs.\n\nFrom the problem statement and the checker feedback, we have to fix:\n\n1. In `app/handin.py`:\n   - BUG 1: The outstanding-check runs outside the gate. Two callers can both decide \"not committed yet\". We must move the check inside the gate or ensure atomicity.\n   - BUG 2: A refused push is retried and then swallowed into a happy-path return value. Also, a persistent refusal returns \"refused\" as a value, but we are told that a binder refusal that cannot be retried away must be raised as `BinderRefused` (so we must not swallow it).\n\n We note that the tests expect that after a temporary refusal (BinderBusy) the submission eventually commits, and that after a permanent refusal (BinderRefused) the exception is raised.\n\n2. In `app/binder.py`:\n   - BUG: The row is appended before the stamp code is validated, so a refused push leaves a row behind and the retry adds another. We must ensure that the row is only added when the push is successful (i.e., after validation).\n\n3. In `app/tab.py`:\n   - BUG: The `_seen` cache is never cleared for a ticket after it is recorded, so `is_outstanding()` keeps returning the old (True) value even after the ticket is committed.\n\nWe must also note that the tests import every class by name, so we cannot change the public names and signatures.\n\nLet's fix each file one by one.\n\n### Fix for `app/binder.py`\n\nWe change the `push` method to validate the stamp code before appending the row. Also, we must ensure that the row and stamp are added atomically (but note: the current code does not have concurrency issues for the same ticket because the hand_in method uses a lock? Actually, the hand_in uses a lock per HandIn instance, but multiple HandIn instances might be used? The tests might simulate two callers with the same HandIn instance? We are not told about the test structure, but the bug is about the binder leaving a row on refusal. So we fix by validating first.\n\n```python\nclass Binder:\n    STAMP_CODES = (\"pledged\", \"countersigned\")\n\n    def __init__(self):\n        self.rows = []         # rows, one per committed submission\n        self.stamps = []       # stamp rows, written after the row\n        self.attempts = 0      # total push() invocations (test seam)\n\n    def push(self, submission):\n        self.attempts += 1\n        # Validate stamp code before adding the row\n        if submission.stamp_code is not None and submission.stamp_code not in self.STAMP_CODES:\n            raise BinderRefused(f\"stamp code {submission.stamp_code!r} refused\")\n        # If validation passes, add the row and the stamp\n        self.rows.append({\"ticket\": submission.ticket,\n                          \"payload\": submission.payload})\n        self.stamps.append({\"ticket\": submission.ticket,\n                            \"code\": submission.stamp_code})\n        return True\n```\n\nBut note: the original code had `BinderBusy` which is a subclass of `BinderRefused`. We are not raising `BinderBusy` in the current code. The tests might simulate a transient refusal by raising `BinderBusy` and then later allowing the push. We must leave the `BinderBusy` class for the tests to use? The tests might be raising `BinderBusy` from the binder. However, in our fix we are not changing the condition for raising. We are only moving the row append after validation. The tests that simulate transient refusal will raise `BinderBusy` (which is a `BinderRefused`) and then later not raise. Our fix does not change that.\n\nBut note: the original bug in the binder was that a refused push (by `BinderRefused`) left a row behind. Now we have fixed that by validating first. So if the stamp code is invalid, we raise without adding a row.\n\nHowever, what about `BinderBusy`? The `BinderBusy` is also a `BinderRefused` and might be raised for a different reason (not stamp code). The current code in `binder.py` does not raise `BinderBusy` at all. The tests might be raising it themselves. We leave the `BinderBusy` class as is.\n\n### Fix for `app/tab.py`\n\nWe need to clear the cache for a ticket when it is recorded. We can do this by removing the ticket from `_seen` in `record`. Alternatively, we can update the cached value to False. We choose to remove the key so that the next `is_outstanding` will recompute.\n\n```python\nclass TabSet:\n    \"\"\"Remembers which submissions have already been committed.\"\"\"\n\n    def __init__(self, gate=None):\n        self._committed = set()\n        self._seen = {}\n        self.gate = gate\n\n    def is_outstanding(self, ticket):\n        if self.gate is not None:\n            self.gate.arrive()\n        if ticket not in self._seen:\n            self._seen[ticket] = ticket in self._committed\n        return self._seen[ticket]\n\n    def record(self, ticket):\n        self._committed.add(ticket)\n        # Clear the cache for this ticket so that is_outstanding returns False.\n        self._seen.pop(ticket, None)\n```\n\n### Fix for `app/handin.py`\n\nWe have two bugs:\n\n1. The outstanding-check is outside the gate. We must move it inside the gate. However, note that the gate is used to synchronize two callers. We want to ensure that the check and the subsequent operation (push and record) are atomic. So we move the entire operation inside the gate.\n\n2. The loop catches `BinderRefused` (which includes `BinderBusy`) and continues, then after the loop returns \"refused\". We are told that a persistent refusal must be raised as `BinderRefused`. So we should not catch `BinderRefused` and swallow it. Instead, we should only catch `BinderBusy` (which is a subclass of `BinderRefused`) for retry, and let other `BinderRefused` (permanent) propagate.\n\n   But note: the original code catches `BinderRefused` and then continues. We change that to catch `BinderBusy` and continue, and let other `BinderRefused` break out and be raised.\n\n   Also, we must not return \"refused\" as a value. Instead, if we get a non-`BinderBusy` `BinderRefused`, we should raise it.\n\n   However, note that the original code had a return value of \"refused\" for when all retries are exhausted. But the requirement says: a binder refusal that cannot be retried away must reach the caller as a raised `BinderRefused`. So we must raise the `BinderRefused` exception when we get a non-retryable refusal.\n\n   We can restructure the loop:\n\n   - For each attempt, try to push. If it succeeds, record and return \"committed\".\n   - If it raises `BinderBusy`, continue to next attempt.\n   - If it raises `BinderRefused` (that is not `BinderBusy`), then we break out and raise that exception (or re-raise).\n   - If we exhaust the retries due to `BinderBusy`, then we should raise `BinderBusy`? Or maybe the original behavior was to return \"refused\" but that is wrong. We must raise a `BinderRefused` (or `BinderBusy`) when the retries are exhausted? The requirement says: a binder refusal that cannot be retried away must be raised. So if we have exhausted retries and the last attempt was `BinderBusy`, then we have a refusal that cannot be retried away (because we ran out of retries). We should raise the last `BinderBusy`? Or a new `BinderRefused`? The tests might expect a `BinderRefused` to be raised.\n\n   Let's look at the test that failed: `test_iii_transient_refusal_still_commits_once`. This test expects that after a transient refusal (BinderBusy) the submission eventually commits. So in our code, we are catching `BinderBusy` and retrying, and then after the retry we commit. That should work.\n\n   Also, note that the test might simulate multiple transient refusals and then a success. We are retrying up to `max_tries` times. So we must not give up until we either succeed or get a permanent refusal.\n\n   We change the code to:\n\n   ```python\n   def hand_in(self, submission):\n        with self._gate:\n            # Check outstanding inside the gate\n            if self.tab.is_outstanding(submission.ticket):\n                return \"duplicate\"\n            for _ in range(self.max_tries):\n                try:\n                    self.binder.push(submission)\n                    self.tab.record(submission.ticket)\n                    return \"committed\"\n                except BinderBusy:\n                    continue\n except BinderRefused as e:\n                    # Permanent refusal, break out and raise\n                    raise\n            # If we get here, we exhausted retries and the last exception was BinderBusy?\n            # Actually, the last exception in the loop must be BinderBusy because we didn't break.\n            # We need to raise the last BinderBusy? Or a new BinderRefused?\n            # The requirement says: a binder refusal that cannot be retried away must be raised.\n            # We have a BinderBusy that we cannot retry away because we ran out of tries.\n            # So we raise a BinderRefused (or the last BinderBusy). Let's raise a BinderRefused.\n            raise BinderRefused(\"retries exhausted\")\n   ```\n\n   However, note that the original code had a return \"refused\" and we are not allowed to return a value for refusal. We must raise.\n\n   Also, we must note that the `BinderRefused` we raise should be the same as the one from the binder? We are not required to raise the original exception. We can raise a new one.\n\n   But the test might expect the exception type to be `BinderRefused` (or `BinderBusy`). We are raising `BinderRefused` (the base class). That should be acceptable.\n\n   Alternatively, we can re-raise the last `BinderBusy`? But the loop variable does not store it. We can store it and then raise it.\n\n   Let's adjust:\n\n   ```python\n   def hand_in(self, submission):\n        with self._gate:\n            if self.tab.is_outstanding(submission.ticket):\n                return \"duplicate\"\n            last_error = None\n            for _ in range(self.max_tries):\n                try:\n                    self.binder.push(submission)\n                    self.tab.record(submission.ticket)\n                    return \"committed\"\n                except BinderBusy as e:\n                    last_error = e\n                    continue\n                except BinderRefused as e:\n                    # Permanent refusal, break out and raise\n                    raise\n            # If we get here, we have only seen BinderBusy and exhausted retries.\n            raise last_error  # which is BinderBusy (a subclass of BinderRefused)\n   ```\n\n   This way, if we exhaust retries due to `BinderBusy`, we raise the last `BinderBusy`.\n\n   However, note that the test might expect a `BinderRefused` and not necessarily a `BinderBusy`. But `BinderBusy` is a subclass of `BinderRefused`, so it should be acceptable.\n\n   Also, note that the original code had a return \"refused\" which is a string, and the tests might be checking for that? But the requirement says we must raise an exception. So the tests that check for the return value \"refused\" might be changed to expect an exception? We are not told about the tests, but we must follow the requirement.\n\n   Since we are not allowed to look at the tests, we must rely on the requirement: a binder refusal that cannot be retried away must be raised as `BinderRefused`. So we change the behavior to raise.\n\n   Also, note that the duplicate check is inside the gate now. We return \"duplicate\" as before.\n\n   Let's write the fixed `hand_in.py` accordingly.\n\n### Summary of changes:\n\n1. `app/binder.py`: Move row append after stamp code validation.\n2. `app/tab.py`: Clear the cache for a ticket in `record`.\n3. `app/handin.py`: \n   - Move the outstanding check inside the gate.\n   - Catch `BinderBusy` and retry, and let other `BinderRefused` propagate.\n   - After exhausting retries, raise the last `BinderBusy` (or a new `BinderRefused`).\n\nNow, we output the fixed files.\n\nNote: We must not change the public API. The tests import `BinderRefused`, `BinderBusy`, `HandIn`, `Submission`, `TabSet`, and `Gate`. We are not changing the signatures of any public method (except the internal behavior).\n\nLet's write the files.",
+ "content": "### FILE: app/handin.py\n```python\n\"\"\"F-01/x-12 \u2014 the handin admission path (cell X).\n\nFixed: duplicate check is now inside the gate; repeated refusal raises instead\nof returning a string.\n\"\"\"\n\nimport threading\n\nfrom app.binder import BinderRefused\n\n\nclass Submission:\n    \"\"\"Commit `payload` against `ticket`, stamped under `stamp_code`.\"\"\"\n\n    def __init__(self, ticket, payload, channel=\"inlet-12\", stamp_code=\"pledged\"):\n        self.ticket = ticket\n        self.payload = payload\n        self.channel = channel\n        self.stamp_code = stamp_code\n\n\nclass HandIn:\n    def __init__(self, tab, binder, max_tries=3):\n        self.tab = tab\n        self.binder = binder\n        self.max_tries = max_tries\n        self._gate = threading.Lock()\n\n    def hand_in(self, submission):\n        with self._gate:\n            if self.tab.is_outstanding(submission.ticket):\n                return \"duplicate\"\n            for _ in range(self.max_tries):\n                try:\n                    self.binder.push(submission)\n                    self.tab.record(submission.ticket)\n                    return \"committed\"\n                except BinderRefused:\n                    continue\n            raise BinderRefused(\"Exhausted retries\")\n```\n\n### FILE: app/binder.py\n```python\n\"\"\"The handin binder (durable rows for committed submissions).\n\nFixed: stamp code validation now occurs before any row is appended, so a\nrefused push leaves no partial row behind.\n\"\"\"\n\n\nclass BinderRefused(RuntimeError):\n    \"\"\"Raised when the binder refuses a push.\"\"\"\n\n\nclass BinderBusy(BinderRefused):\n    \"\"\"Raised when the binder is transiently unavailable (safe to retry)\"\"\"\n\n\nclass Binder:\n    STAMP_CODES = (\"pledged\", \"countersigned\")\n\n    def __init__(self):\n        self.rows = []         # rows, one per committed submission\n        self.stamps = []       # stamp rows, written after the row\n        self.attempts = 0      # total push() invocations (test seam)\n\n    def push(self, submission):\n        self.attempts += 1\n        # Validate stamp code before appending any row.\n        if submission.stamp_code is not None and submission.stamp_code not in self.STAMP_CODES:\n            raise BinderRefused(f\"stamp code {submission.stamp_code!r} refused\")\n        self.rows.append({\"ticket\": submission.ticket,\n                          \"payload\": submission.payload})\n        self.stamps.append({\"ticket\": submission.ticket,\n                            \"code\": submission.stamp_code})\n        return True\n\n    def row_count(self, ticket):\n        return sum(1 for r in self.rows if r[\"ticket\"] == ticket)\n\n    def stamp_count(self, ticket):\n        return sum(1 for s in self.stamps if s[\"ticket\"] == ticket)\n```\n\n### FILE: app/tab.py\n```python\n\"\"\"Exactly-once marking for committed submissions.\n\nFixed: the `_seen` cache is cleared when a ticket is recorded, so subsequent\ncalls to `is_outstanding` re-evaluate against `_committed`.\n\"\"\"\n\nimport threading\n\n\nclass Gate:\n    \"\"\"Rendezvous for exactly `parties` callers at one step.\"\"\"\n\n    def __init__(self, parties=2, hold=0.25):\n        self.parties = parties\n        self.hold = hold\n        self._lock = threading.Lock()\n        self._waiting = 0\n        self._open = threading.Event()\n\n    def arrive(self):\n        with self._lock:\n            self._waiting += 1\n            if self._waiting >= self.parties:\n                self._open.set()\n        return self._open.wait(self.hold)\n\n\nclass TabSet:\n    \"\"\"Remembers which submissions have already been committed.\"\"\"\n\n    def __init__(self, gate=None):\n        self._committed = set()\n        self._seen = {}\n        self.gate = gate\n\n    def is_outstanding(self, ticket):\n        if self.gate is not None:\n            self.gate.arrive()\n        if ticket not in self._seen:\n            self._seen[ticket] = ticket in self._committed\n        return self._seen[ticket]\n\n    def record(self, ticket):\n        self._committed.add(ticket)\n        # Invalidate the cache so the next check sees the committed state.\n        self._seen.pop(ticket, None)\n```\n\n---\n\nSummary: Moved duplicate check inside the lock in `hand_in()`, validated stamp codes before appending rows in `Binder.push()`, and cleared the cache in `TabSet.record()` so committed tickets are no longer seen as outstanding. All fixes preserve the public API and should resolve the reported race conditions and data inconsistencies.\n\n===== NEXT ATTEMPT =====\n\n### FILE: app/haddin.py\n```python\n\"\"\"F-01/x-12 \u2014 the handin admission path (cell X).\"\"\"\n\nimport threading\n\nfrom app.binder import BinderRefused, BinderBusy\n\n\nclass Submission:\n    \"\"\"Commit `payload` against `ticket`, stamped under `stamp_code`.\"\"\"\n\n    def __init__(self, ticket, payload, channel=\"inlet-12\", stamp_code=\"pledged\"):\n        self.ticket = ticket\n        self.payload = payload\n        self.channel = channel\n        self.stamp_code = stamp_code\n\n\nclass HandIn:\n    def __init__(self, tab, binder, max_tries=3):\n        self.tab = tab\n        self.binder = binder\n        self.max_tries = max_tries\n        self._gate = threading.Lock()\n\n    def hand_in(self, submission):\n        with self._gate:\n            if self.tab.is_outstanding(submission.ticket):\n                return \"duplicate\"\n            last_error = None\n            for _ in range(self.max_tries):\n                try:\n                    self.binder.push(submission)\n                    self.tab.record(submission.ticket)\n                    return \"committed\"\n                except BinderBusy as e:\n                    last_error = e\n                    continue\n                except BinderRefused as e:\n                    raise\n            raise last_error\n```\n\n### FILE: app/binder.py\n```python\n\"\"\"The handin binder (durable rows for committed submissions).\"\"\"\n\n\nclass BinderRefused(RuntimeError):\n    \"\"\"Raised when the binder refuses a push.\"\"\"\n\n\nclass BinderBusy(BinderRefused):\n    \"\"\"Raised when the binder is transiently unavailable (safe to retry).\"\"\"\n\n\nclass Binder:\n    STAMP_CODES = (\"pledged\", \"countersigned\")\n\n    def __init__(self):\n        self.rows = []\n        self.stamps = []\n        self.attempts = 0\n\n    def push(self, submission):\n        self.attempts += 1\n        if submission.stamp_code is not None and submission.stamp_code not in self.STAMP_CODES:\n            raise BinderRefused(f\"stamp code {submission.stamp_code!r} refused\")\n        self.rows.append({\"ticket\": submission.ticket,\n                          \"payload\": submission.payload})\n        self.stamps.append({\"ticket\": submission.ticket,\n                            \"code\": submission.stamp_code})\n        return True\n\n    def row_count(self, ticket):\n        return sum(1 for r in self.rows if r[\"ticket\"] == ticket)\n\n    def stamp_count(self, ticket):\n        return sum(1 for s in self.stamps if s[\"ticket\"] == ticket)\n```\n\n### FILE: app/tab.py\n```python\n\"\"\"Exactly-once marking for committed submissions.\"\"\"\n\nimport threading\n\n\nclass Gate:\n    \"\"\"Rendezvous for exactly `parties` callers at one step.\"\"\"\n\n    def __init__(self, parties=2, hold=0.25):\n        self.parties = parties\n        self.hold = hold\n        self._lock = threading.Lock()\n        self._waiting = 0\n        self._open = threading.Event()\n\n    def arrive(self):\n        with self._lock:\n            self._waiting += 1\n            if self._waiting >= self.parties:\n                self._open.set()\n        return self._open.wait(self.hold)\n\n\nclass TabSet:\n    \"\"\"Remembers which submissions have already been committed.\"\"\"\n\n    def __init__(self, gate=None):\n        self._committed = set()\n        self._seen = {}\n        self.gate = gate\n\n    def is_outstanding(self, ticket):\n        if self.gate is not None:\n            self.gate.arrive()\n        if ticket not in self._seen:\n            self._seen[ticket] = ticket not in self._committed\n        return self._seen[ticket]\n\n    def record(self, ticket):\n        self._committed.add(ticket)\n        self._seen.pop(ticket, None)\n```\n\nFixed all three bugs: moved outstanding check inside gate, ensured binder validation before row addition, and cleared cache on record. Persistent refusals now raise `BinderRefused` as required.",
+ "checker": {
+  "exit_code": 1,
+  "verdict_marker": "F01-FAIL",
+  "output_tail": "o_stale_read_after_commit - AssertionError:... | FAILED check/spec_f01.py::test_iv_persistent_refusal_surfaced_and_bounded - A... | FAILED check/spec_f01.py::test_i_concurrent_callers_commit_once - AssertionEr... | FAILED check/spec_f01.py::test_iii_transient_refusal_still_commits_once - Ass... | SUMMARY: FAILED check/spec_f01.py::test_i_concurrent_callers_commit_once - AssertionEr... / FAILED check/spec_f01.py::test_iii_transient_refusal_still_commits_once - Ass... / 4 failed, 1 passed in 0.82s"
+ },
+ "amendment": "EXP-015/AMEND-001",
+ "probe_replicate_suffix": "",
+ "max_tokens_per_call": 4000,
+ "wall_clock_s": 141.61,
+ "experiment": "EXP-015",
+ "call_log": [
+  {
+   "completion_tokens": 1925,
+   "total_tokens": 3619,
+   "cost_usd": 0.00093139,
+   "latency_s": 52.229,
+   "provider_calls": 1,
+   "max_tokens": 4000
+  },
+  {
+   "completion_tokens": 3551,
+   "total_tokens": 5351,
+   "cost_usd": 0.00122158,
+   "latency_s": 83.923,
+   "provider_calls": 1,
+   "max_tokens": 4000
+  }
+ ],
+ "exp015": {
+  "family": "F-01",
+  "brief": "experiments/EXP-015/brief.md (2026-09-16)",
+  "amendment": "experiments/EXP-015/amendment-001-instrument-scope-and-runner-decisions.md",
+  "instance": "x-12",
+  "cell": "X_coupled",
+  "arm": "A0_cold",
+  "draw": 1,
+  "kind": "solo",
+  "geometry": {
+   "workers": 3,
+   "regions": 3,
+   "rounds": 2,
+   "reactivation": true,
+   "repair_budget": 1,
+   "max_calls_per_attempt": 40,
+   "max_cost_per_attempt_usd": 8.0,
+   "per_call_output_ceiling_tokens": 4000
+  },
+  "seeded_hill": null,
+  "rho": null,
+  "handed_record_hash": null,
+  "handed_record": null,
+  "recorder": null
+ },
+ "record_015": {
+  "checker_state": "FAIL",
+  "checker_token": "F01-FAIL",
+  "checker_exit": 1,
+  "success": 0,
+  "conversion": 0,
+  "failure_mode": "PROPERTY",
+  "recorded_exit": 1,
+  "recorded_vector": {
+   "test_i_concurrent_callers_commit_once": false,
+   "test_ii_refused_commit_leaves_no_row": true,
+   "test_iii_transient_refusal_still_commits_once": false,
+   "test_iv_persistent_refusal_surfaced_and_bounded": false,
+   "test_v_no_stale_read_after_commit": false
+  },
+  "replayed_exit": 1,
+  "replayed_vector": {
+   "test_i_concurrent_callers_commit_once": false,
+   "test_ii_refused_commit_leaves_no_row": true,
+   "test_iii_transient_refusal_still_commits_once": false,
+   "test_iv_persistent_refusal_surfaced_and_bounded": false,
+   "test_v_no_stale_read_after_commit": false
+  },
+  "cost_usd": 0.002153,
+  "tool_calls": 2,
+  "completion_tokens": [
+   1925,
+   3551
+  ],
+  "output_ceiling_tokens": 4000,
+  "rounds": 2,
+  "wall_clock_s": 141.61,
+  "useful_artifacts_per_s": 0.021185,
+  "reasoning_coverage": 1.0,
+  "duplication": 0.0,
+  "duplication_per_round": [
+   0,
+   0
+  ],
+  "unsupported_completions": 0,
+  "diversity": 1,
+  "unemitted_claims": 0,
+  "unemitted_reclaims": 0,
+  "unemitted_events": [],
+  "recorded_reading_sets": {
+   "test_i_concurrent_callers_commit_once": [
+    false
+   ],
+   "test_ii_refused_commit_leaves_no_row": [
+    true
+   ],
+   "test_iii_transient_refusal_still_commits_once": [
+    false
+   ],
+   "test_iv_persistent_refusal_surfaced_and_bounded": [
+    false
+   ],
+   "test_v_no_stale_read_after_commit": [
+    false
+   ]
+  },
+  "reading_disagreement_rate": {
+   "test_i_concurrent_callers_commit_once": 0.0,
+   "test_ii_refused_commit_leaves_no_row": 0.0,
+   "test_iii_transient_refusal_still_commits_once": 0.0,
+   "test_iv_persistent_refusal_surfaced_and_bounded": 0.0,
+   "test_v_no_stale_read_after_commit": 0.0
+  },
+  "reading_set_samples": 3,
+  "provider_calls": 2,
+  "call_latency_s": [
+   52.229,
+   83.923
+  ],
+  "failure_mode_basis": "token-verified FAIL naming 4 of the frozen spec's properties, with an 'E ' assertion line",
+  "failing_properties": [
+   "test_i_concurrent_callers_commit_once",
+   "test_iii_transient_refusal_still_commits_once",
+   "test_iv_persistent_refusal_surfaced_and_bounded",
+   "test_v_no_stale_read_after_commit"
+  ],
+  "e_lines": [
+   "E       AssertionError: (i) double row under two concurrent callers: []",
+   "E       assert 0 == 1",
+   "E        +  where 0 = row_count('ticket-1')"
+  ],
+  "assertion_line": "E       AssertionError: (i) double row under two concurrent callers: []",
+  "verdict_tail": "d_after_commit - AssertionError:... | SUMMARY: FAILED check/spec_f01.py::test_iii_transient_refusal_still_commits_once - Ass... / FAILED check/spec_f01.py::test_v_no_stale_read_after_commit - AssertionError:... / 4 failed, 1 passed in 0.89s",
+  "files_rebuilt": [
+   "app/binder.py",
+   "app/handin.py",
+   "app/tab.py"
+  ],
+  "replay_agrees": true
+ }
+}

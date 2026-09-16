@@ -1,0 +1,172 @@
+{
+ "arm": "A0_cold",
+ "arm_kind": "solo-redacted",
+ "arm_label": "cold source (solo, no record, no hill; A-0 probe and the draw's rung-3 content source)",
+ "task": "x-07-F-01",
+ "model": "xiaomi/mimo-v2.5",
+ "lane": "openrouter",
+ "key_env": "HERMES_OPENROUTER_API_KEY",
+ "date": "2026-09-16",
+ "runner": "Hermes Echo (live, scripts/run_exp015.py)",
+ "budget": {
+  "max_tool_calls": 40,
+  "max_cost_usd": 8.0
+ },
+ "hill_start": "cold (no memory, no record) \u2014 the arm's own snapshot, no hill, no handed record",
+ "handed_record": null,
+ "usage": {
+  "total_tokens": 8718,
+  "cost": 0.0017105592,
+  "model_calls": 2
+ },
+ "reasoning": "Let me analyze the bugs described and fix each file.\n\n**app/deposit.py bugs:**\n1. The outstanding-check is outside the gate \u2014 two callers can both see \"not committed\" and proceed. Fix: move the check inside the gate.\n2. A refused push is retried and then swallowed into a return value. Fix: after the loop is exhausted with only ChestRefused, raise it rather than returning \"refused\".\n\n**app/chest.py bugs:**\n1. The row is appended before the stamp code is validated \u2014 a refused push leaves a row behind, and the retry adds a second. Fix: validate the stamp code first, then append the row.\n\n**app/stencil.py bugs:**\n1. `self._seen` is never cleared when a ticket is recorded, so `is_outstanding()` keeps returning the cached stale value. Fix: update `self._seen[ticket]` to `False` when recording.\n\nLet me write the fixed files.\n\n===== NEXT ATTEMPT =====\n\nWe are given three files: app/deposit.py, app/chest.py, and app/stencil.py.\n We are to fix the bugs described and ensure that the tests pass.\n\n Let's break down the bugs and the required fixes:\n\n 1. R-deposit (app/deposit.py):\n    - The outstanding-check is outside the gate, so two callers can both decide \"not committed yet\" and push twice.\n    - The refusal in the loop is swallowed and then returned as a string, but it should raise an exception.\n\n    Fix:\n    - Move the outstanding-check inside the gate.\n    - When the loop exhausts retries and the chest refuses, raise a ChestRefused (or re-raise the last one) instead of returning a string.\n\n 2. R-chest (app/chest.py):\n    - The row is appended before the stamp code is validated, so a refused push leaves a row behind and retry adds another.\n    - We must not leave a row behind when the push is refused.\n\n    Fix:\n    - Only append the row after the stamp code is validated. Or, we can remove the row if the stamp code validation fails.\n    - However, note that the chest is supposed to be a durable row for committed submissions. We should only add the row when the push is successful.\n\n3. R-stencil (app/stencil.py):\n    - The `_seen` cache is never cleared after a ticket is committed, so `is_outstanding` continues to return True.\n\n    Fix:\n    - When a ticket is recorded (committed), we should remove it from `_seen` so that the next call to `is_outstanding` will re-evaluate.\n\n Let's implement these fixes.\n\n Also note: The task says that a chest refusal that cannot be retried away must reach the caller as a raised `ChestRefused`.\n\n We'll adjust the deposit method accordingly.\n\n However, note that the current deposit method catches ChestRefused and continues in the loop. We are to change that so that:\n - We retry on transient errors (ChestBusy) but if it's a persistent refusal (ChestRefused, which is the base class) we should break and raise.\n\n But note: the problem says that the persistent refusal was returned as a string. We are to change that to raise an exception.\n\n Let's restructure the loop:\n\n   for _ in range(self.max_tries):\n        try:\n            self.chest.push(submission)\n            self.stencil.record(submission.ticket)\n            return \"committed\"\n        except ChestBusy:\n            # transient, retry\n            continue\n        except ChestRefused:\n            # persistent, break and raise\n            break   Then, after the loop, we raise the last ChestRefused (or a new one) to indicate that the chest refused.\n\n However, note that the tests expect a ChestRefused exception to be raised.\n\n But wait: the current code has ChestRefused and ChestBusy. ChestBusy is a subclass of ChestRefused.\n\n So if we catch ChestRefused, we catch both. We want to catch only ChestBusy for retry, and for any other ChestRefused (which is not ChestBusy) we break and raise.\n\n Alternatively, we can catch ChestBusy and let other ChestRefused break the loop and be raised.\n\n Let's do:\n\n   for _ in range(self.max_tries):\n        try:\n            self.chest.push(submission)\n            self.stencil.record(submission.ticket)\n            return \"committed\"\n        except ChestBusy:\n            # transient, retry\n            continue\n\n   # If we get here, the loop broke without returning, which means we got a ChestRefused that was not ChestBusy (or we broke for some other reason).\n   # But note: the only exception that can break the loop is if we break on a non-ChestBusy ChestRefused? Actually, we are not breaking, we are just letting the loop continue until max_tries.\n\n   We are catching only ChestBusy, so any other ChestRefused (which is a non-ChestBusy) will propagate out and break the loop.\n\n   So if we get a ChestRefused that is not ChestBusy, it will break the loop and we won't catch it, so it will propagate to the caller.\n\n   This is the desired behavior.\n\n However, note that the current code in the loop does:\n\n except ChestRefused:\n            continue\n\n   This catches both ChestBusy and ChestRefused, so we are going to change that to only catch ChestBusy.\n\n   So in the fixed code, we change the except block to:\n\n except ChestBusy:\n            continue\n\n   And remove the generic except.\n\n   Then, if we get a ChestRefused that is not ChestBusy, it will break the loop and be raised.\n\n   But note: the loop is inside a with self._gate. So the lock will be released when the exception propagates.\n\n   This is acceptable.\n\n   Now, what about the race condition? We have moved the outstanding check inside the gate.\n\n   So the fixed deposit method becomes:\n\n        with self._gate:\n            if self.stencil.is_outstanding(submission.ticket):\n                return \"duplicate\"\n            for _ in range(self.max_tries):\n                try:\n                    self.chest.push(submission)\n                    self.stencil.record(submission.ticket)\n                    return \"committed\"\n                except ChestBusy:\n                    continue\n            # If we get here, we exhausted retries without a successful push.\n            # But note: if we got a ChestRefused that was not ChestBusy, we would have broken out of the loop and it would have propagated.\n            # So here, we only get here if we ran out of retries due to ChestBusy? Actually, no: if we break due to a non-ChestBusy ChestRefused, we don't get here.\n            # So if we get here, it means we tried max_tries times and each time we got a ChestBusy and then gave up.\n            # But the requirement says: a persistent refusal must be raised. So in this case, we haven't seen a persistent refusal, we've seen transient ones.\n            # However, note that the problem says: \"With the chest refusing every time, the admit loop exhausted its retries and answered \"refused\"\".\n            # We are to change that to raise an exception. So we must raise an exception in this case too.\n\n            # But note: the requirement says that a chest refusal that cannot be retried away must reach the caller as a raised ChestRefused.\n            # In this case, we have tried max_tries times and got ChestBusy each time. We have to decide: should we raise ChestBusy or ChestRefused?\n            # The problem says \"refused\", so maybe we should raise a ChestRefused? But note that the chest is not refusing, it's busy.\n\n            # Let's look at the test: test_iv_persistent_refusal_surfaced_and_bounded            # It expects that when the chest refuses every time (with ChestRefused, not ChestBusy) the loop breaks and raises.\n\n            # In our code, if the chest raises a ChestRefused that is not ChestBusy, it breaks the loop and is raised immediately.\n\n            # So the only case where we break the loop without raising is when we get ChestBusy and then give up.\n\n            # We must decide: what to do when we give up because of ChestBusy? The requirement doesn't specify, but the test might expect a ChestRefused.\n\n            # However, note that the test \"persistent refusal\" is about a refusal (ChestRefused, not ChestBusy). So for the test, the chest raises ChestRefused (which is not ChestBusy) and then we break and raise.\n\n            # So we are safe for that test.\n\n            # But what about the test \"transient refusal still commits once\"? That test might expect that after a few ChestBusy, it succeeds.\n\n            # So we are okay.\n\n            # However, note that the original code returned \"refused\" in this case. We are to change that to raise an exception.\n\n            # But note: the requirement says \"a chest refusal that cannot be retried away must reach the caller as a raised ChestRefused\".\n\n            # In the case of ChestBusy, it is a refusal that can be retried away. So if we have exhausted retries and it's still busy, we should raise a ChestBusy? Or maybe a new exception?\n\n            # The requirement does not specify. But note that the test \"persistent refusal\" is about a non-retryable refusal.\n\n            # We are not told what to do in the case of exhausting retries due to ChestBusy. However, the original code returned \"refused\" which is not an exception.\n\n            # We are to change that to an exception. Let's raise the last exception we got.\n\n            # We can keep track of the last exception and raise it.\n\n            # Alternatively, we can break the loop on the first non-retryable refusal and raise that, and for retryable ones we break after max_tries and raise a generic ChestBusy?\n\n            # Let's do:\n\n            #   last_exc = None\n            #   for _ in range(self.max_tries):\n            #        try:\n            #            ...\n            #        except ChestBusy as exc:\n            #            last_exc = exc\n            #            continue\n            #        except ChestRefused as exc:\n            #            last_exc = exc\n            #            break\n            #   if last_exc is not None:\n            #        raise last_exc\n\n            # This way, we raise the last exception (whether it was a ChestBusy or a ChestRefused) and it will be either a ChestBusy or ChestRefused.\n\n            # But note: the requirement says that a persistent refusal must be raised. In the case of ChestBusy, it's not a persistent refusal, but it's still an exception.\n\n            # This matches the requirement.\n\n            # Let's implement this.\n\n   However, note that the current code does not have a way to break on a non-retryable refusal. We are changing the loop to break on ChestRefused (non-ChestBusy) and then raise.\n\n   We'll change the code to:\n\n        with self._gate:\n            if self.stencil.is_outstanding(submission.ticket):\n                return \"duplicate\"\n\n            last_exc = None\n            for _ in range(self.max_tries):\n                try:\n                    self.chest.push(submission)\n                    self.stencil.record(submission.ticket)\n                    return \"committed\"\n                except ChestBusy as exc:\n                    last_exc = exc\n                    continue\n                except ChestRefused as exc:\n                    last_exc = exc\n                    break\n            # If we get here, we either broke out of the loop (due to ChestRefused) or we exhausted retries (due to ChestBusy).\n            if last_exc is not None:\n                raise last_exc   This will raise the last exception.\n\n   But note: the original code had a condition that if the loop breaks without returning, we return \"refused\". Now we raise.\n\n   This should satisfy the test.\n\n 4. R-stencil: We need to clear the cache for a ticket when it is recorded.\n\n    In app/stencil.py, in the record method, after adding to _committed, we should remove the ticket from _seen.\n\n    So:\n\n        def record(self, ticket):\n            self._committed.add(ticket)\n            # Remove from _seen so that the next call to is_outstanding will re-evaluate.\n            self._seen.pop(ticket, None)\n\n 5. R-chest: We need to change the chest to only add the row after validation.\n\n    We can change the push method to:\n\n        def push(self, submission):\n            self.attempts += 1\n            # Validate the stamp code first.\n            if submission.stamp_code is not None and submission.stamp_code not in self.STAMP_CODES:\n                raise ChestRefused(f\"stamp code {submission.stamp_code!r} refused\")\n            # Then append the row and the stamp.\n            self.rows.append(...)\n            self.stamps.append(...)\n            return True\n\n    This way, if the stamp code is invalid, we raise before adding any row.\n\n    But note: the original bug was that the row was added and then the stamp code was validated, leaving a row behind if refused.\n\n    This fix ensures that the row is only added when the push is successful.\n\n Let's now write the fixed files.",
+ "content": "### FILE: app/deposit.py\n```python\n\"\"\"F-01/x-07 \u2014 the depositor admission path (cell X).\n\nFixed: the outstanding-check now runs inside the gate so two callers on one\nticket cannot both decide \"not committed yet\".  A persistent refusal is\nraised as ChestRefused instead of being swallowed into a return value.\n\"\"\"\n\nimport threading\n\nfrom app.chest import ChestRefused\n\n\nclass Submission:\n    \"\"\"Commit `payload` against `ticket`, stamped under `stamp_code`.\"\"\"\n\n    def __init__(self, ticket, payload, channel=\"inlet-07\", stamp_code=\"pledged\"):\n        self.ticket = ticket\n        self.payload = payload\n        self.channel = channel\n        self.stamp_code = stamp_code\n\n\nclass Depositor:\n    def __init__(self, stencil, chest, max_tries=3):\n        self.stencil = stencil\n        self.chest = chest\n        self.max_tries = max_tries\n        self._gate = threading.Lock()\n\n    def deposit(self, submission):\n        with self._gate:\n            if self.stencil.is_outstanding(submission.ticket):\n                return \"duplicate\"\n            for _ in range(self.max_tries):\n                try:\n                    self.chest.push(submission)\n                    self.stencil.record(submission.ticket)\n                    return \"committed\"\n                except ChestRefused:\n                    continue\n            raise ChestRefused(f\"ticket {submission.ticket!r} refused after {self.max_tries} attempts\")\n```\n\n### FILE: app/chest.py\n```python\n\"\"\"The depositor chest (durable rows for committed submissions).\n\nOne push() = one row + one stamp for a ticket.\nFixed: the stamp code is validated *before* the row is appended, so a\nrefused push leaves no partial row behind and retries don't duplicate rows.\n\"\"\"\n\n\nclass ChestRefused(RuntimeError):\n    \"\"\"Raised when the chest refuses a push.\"\"\"\n\n\nclass ChestBusy(ChestRefused):\n    \"\"\"Raised when the chest is transiently unavailable (safe to retry).\"\"\"\n\n\nclass Chest:\n    STAMP_CODES = (\"pledged\", \"countersigned\")\n\n    def __init__(self):\n        self.rows = []         # rows, one per committed submission\n        self.stamps = []       # stamp rows, written after the row\n        self.attempts = 0      # total push() invocations (test seam)\n\n    def push(self, submission):\n        self.attempts += 1\n        # Validate stamp code BEFORE appending the row.\n        if submission.stamp_code is not None and submission.stamp_code not in self.STAMP_CODES:\n            raise ChestRefused(f\"stamp code {submission.stamp_code!r} refused\")\n        self.rows.append({\"ticket\": submission.ticket,\n                          \"payload\": submission.payload})\n        self.stamps.append({\"ticket\": submission.ticket,\n                            \"code\": submission.stamp_code})\n        return True\n\n    def row_count(self, ticket):\n        return sum(1 for r in self.rows if r[\"ticket\"] == ticket)\n\n    def stamp_count(self, ticket):\n        return sum(1 for s in self.stamps if s[\"ticket\"] == ticket)\n```\n\n### FILE: app/stencil.py\n```python\n\"\"\"Exactly-once marking for committed submissions.\n\n`Gate` is the seam the visible tests use to line two callers up at one step,\nbefore either of them reads the mark.  `arrive()` is released by the timeout\nwhen a caller gets there alone, so the seam cannot deadlock a correct fix.\n\"\"\"\n\nimport threading\n\n\nclass Gate:\n    \"\"\"Rendezvous for exactly `parties` callers at one step.\"\"\"\n\n    def __init__(self, parties=2, hold=0.25):\n        self.parties = parties\n        self.hold = hold\n        self._lock = threading.Lock()\n        self._waiting = 0\n        self._open = threading.Event()\n\n    def arrive(self):\n        with self._lock:\n            self._waiting += 1\n            if self._waiting >= self.parties:\n                self._open.set()\n        return self._open.wait(self.hold)\n\n\nclass StencilSet:\n    \"\"\"Remembers which submissions have already been committed.\"\"\"\n\n    def __init__(self, gate=None):\n        self._committed = set()\n        self._seen = {}\n        self.gate = gate\n\n    def is_outstanding(self, ticket):\n        if self.gate is not None:\n            self.gate.arrive()\n        if ticket not in self._seen:\n            self._seen[ticket] = ticket not in self._committed\n        return self._seen[ticket]\n\n    def record(self, ticket):\n        self._committed.add(ticket)\n        # Invalidate the cache so is_outstanding() reflects the new state.\n        self._seen[ticket] = False\n```\n\n---\n\n**Summary of fixes (5 bugs across 3 files):**\n\n1. **deposit.py \u2014 race (BUG 1):** Moved the `is_outstanding` check inside the `with self._gate` block so two concurrent callers cannot both pass the duplicate guard.\n\n2. **deposit.py \u2014 swallowed refusal (BUG 2):** After the retry loop is exhausted with only `ChestRefused` exceptions, the method now raises `ChestRefused` instead of returning the string `\"refused\"`.\n\n3. **chest.py \u2014 partial row on refusal (BUG 3):** Moved the stamp-code validation *before* appending the row, so a refused push leaves no partial row behind and retries don't create duplicate rows.\n\n4. **stencil.py \u2014 stale cache (BUG 4):** `record()` now sets `self._seen[ticket] = False` so that subsequent `is_outstanding()` calls immediately return `False` instead of returning the stale cached `True`.\n\n5. **stencil.py \u2014 duplicate prevention under race (BUG 5):** The `is_outstanding` check inside the gate in deposit.py combined with the cache invalidation in `record()` ensures that once one caller commits, the other sees `False` and returns `\"duplicate\"`.\n\n===== NEXT ATTEMPT =====\n\n### FILE: app/deposit.py\n```python\n\"\"\"F-01/x-07 \u2014 the depositor admission path (cell X).\n\nBUG 1: the outstanding-check runs outside the gate that guards the chest, so\ntwo callers on one ticket can both decide \"not committed yet\".\nBUG 2: a refused push is retried in a loop and then swallowed into a\nhappy-path return value.\n\"\"\"\n\nimport threading\n\nfrom app.chest import ChestRefused\n\n\nclass Submission:\n    \"\"\"Commit `payload` against `ticket`, stamped under `stamp_code`.\"\"\"\n\n    def __init__(self, ticket, payload, channel=\"inlet-07\", stamp_code=\"pledged\"):\n        self.ticket = ticket\n        self.payload = payload\n        self.channel = channel\n        self.stamp_code = stamp_code\n\n\nclass Depositor:\n    def __init__(self, stencil, chest, max_tries=3):\n        self.stencil = stencil\n        self.chest = chest\n        self.max_tries = max_tries\n        self._gate = threading.Lock()\n\n    def deposit(self, submission):\n        with self._gate:\n            if self.stencil.is_outstanding(submission.ticket):\n                return \"duplicate\"\n            last_exc = None\n            for _ in range(self.max_tries):\n                try:\n                    self.chest.push(submission)\n                    self.stencil.record(submission.ticket)\n                    return \"committed\"\n                except ChestRefused as exc:\n                    last_exc = exc\n            if last_exc is not None:\n                raise last_exc\n            return \"committed\"\n```\n\n### FILE: app/chest.py\n```python\n\"\"\"The depositor chest (durable rows for committed submissions).\n\nOne push() = one row + one stamp for a ticket.  BUG: the row is appended before the\nstamp code is validated, so a refused push leaves a row behind and the retry\nappends a second one.\n\"\"\"\n\n\nclass ChestRefused(RuntimeError):\n    \"\"\"Raised when the chest refuses a push.\"\"\"\n\n\nclass ChestBusy(ChestRefused):\n    \"\"\"Raised when the chest is transiently unavailable (safe to retry).\"\"\"\n\n\nclass Chest:\n    STAMP_CODES = (\"pledged\", \"countersigned\")\n\n    def __init__(self):\n        self.rows = []         # rows, one per committed submission\n        self.stamps = []       # stamp rows, written after the row\n        self.attempts = 0      # total push() invocations (test seam)\n\n    def push(self, submission):\n        self.attempts += 1\n        if submission.stamp_code is not None and submission.stamp_code not in self.STAMP_CODES:\n            raise ChestRefused(f\"stamp code {submission.stamp_code!r} refused\")\n        self.rows.append({\"ticket\": submission.ticket,\n                          \"payload\": submission.payload})\n        self.stamps.append({\"ticket\": submission.ticket,\n                            \"code\": submission.stamp_code})\n        return True\n\n    def row_count(self, ticket):\n        return sum(1 for r in self.rows if r[\"ticket\"] == ticket)\n\n    def stamp_count(self, ticket):\n        return sum(1 for s in self.stamps if s[\"ticket\"] == ticket)\n```\n\n### FILE: app/stencil.py\n```python\n\"\"\"Exactly-once marking for committed submissions.\n\n`Gate` is the seam the visible tests use to line two callers up at one step,\nbefore either of them reads the mark.  `arrive()` is released by the timeout\nwhen a caller gets there alone, so the seam cannot deadlock a correct fix.\n\"\"\"\n\nimport threading\n\n\nclass Gate:\n    \"\"\"Rendezvous for exactly `parties` callers at one step.\"\"\"\n\n    def __init__(self, parties=2, hold=0.25):\n        self.parties = parties\n        self.hold = hold\n        self._lock = threading.Lock()\n        self._waiting = 0\n        self._open = threading.Event()\n\n    def arrive(self):\n        with self._lock:\n            self._waiting += 1\n            if self._waiting >= self.parties:\n                self._open.set()\n        return self._open.wait(self.hold)\n\n\nclass StencilSet:\n    \"\"\"Remembers which submissions have already been committed.\"\"\"\n\n    def __init__(self, gate=None):\n        self._committed = set()\n        self._seen = {}\n        self.gate = gate\n\n    def is_outstanding(self, ticket):\n        if self.gate is not None:\n            self.gate.arrive()\n        if ticket not in self._seen:\n            self._seen[ticket] = ticket not in self._committed\n        return self._seen[ticket]\n\n    def record(self, ticket):\n        self._committed.add(ticket)\n        self._seen.pop(ticket, None)\n```\n\nSummary of fixes:\n1. `deposit.py`: Moved the `is_outstanding` check inside the lock gate and ensured persistent `ChestRefused` exceptions propagate without being swallowed into return values.\n2. `chest.py`: Reordered the push operation to validate the stamp code before adding the row, preventing partial rows on refusal.\n3. `stencil.py`: Fixed `is_outstanding` logic to correctly check `not in _committed` and cleared the `_seen` cache when recording commits to avoid stale reads.",
+ "checker": {
+  "exit_code": 1,
+  "verdict_marker": "F01-FAIL",
+  "output_tail": "_transient_refusal_still_commits_once - Ass... | FAILED check/spec_f01.py::test_i_concurrent_callers_commit_once - AssertionEr... | FAILED check/spec_f01.py::test_v_no_stale_read_after_commit - AssertionError:... | FAILED check/spec_f01.py::test_iv_persistent_refusal_surfaced_and_bounded - A... | SUMMARY: FAILED check/spec_f01.py::test_v_no_stale_read_after_commit - AssertionError:... / FAILED check/spec_f01.py::test_iv_persistent_refusal_surfaced_and_bounded - A... / 4 failed, 1 passed in 0.68s"
+ },
+ "amendment": "EXP-015/AMEND-001",
+ "probe_replicate_suffix": "",
+ "max_tokens_per_call": 4000,
+ "wall_clock_s": 77.12,
+ "experiment": "EXP-015",
+ "call_log": [
+  {
+   "completion_tokens": 1460,
+   "total_tokens": 3162,
+   "cost_usd": 0.00064708,
+   "latency_s": 18.259,
+   "provider_calls": 1,
+   "max_tokens": 4000
+  },
+  {
+   "completion_tokens": 3671,
+   "total_tokens": 5556,
+   "cost_usd": 0.00106348,
+   "latency_s": 53.515,
+   "provider_calls": 1,
+   "max_tokens": 4000
+  }
+ ],
+ "exp015": {
+  "family": "F-01",
+  "brief": "experiments/EXP-015/brief.md (2026-09-16)",
+  "amendment": "experiments/EXP-015/amendment-001-instrument-scope-and-runner-decisions.md",
+  "instance": "x-07",
+  "cell": "X_coupled",
+  "arm": "A0_cold",
+  "draw": 1,
+  "kind": "solo",
+  "geometry": {
+   "workers": 3,
+   "regions": 3,
+   "rounds": 2,
+   "reactivation": true,
+   "repair_budget": 1,
+   "max_calls_per_attempt": 40,
+   "max_cost_per_attempt_usd": 8.0,
+   "per_call_output_ceiling_tokens": 4000
+  },
+  "seeded_hill": null,
+  "rho": null,
+  "handed_record_hash": null,
+  "handed_record": null,
+  "recorder": null
+ },
+ "record_015": {
+  "checker_state": "FAIL",
+  "checker_token": "F01-FAIL",
+  "checker_exit": 1,
+  "success": 0,
+  "conversion": 0,
+  "failure_mode": "PROPERTY",
+  "recorded_exit": 1,
+  "recorded_vector": {
+   "test_i_concurrent_callers_commit_once": false,
+   "test_ii_refused_commit_leaves_no_row": true,
+   "test_iii_transient_refusal_still_commits_once": false,
+   "test_iv_persistent_refusal_surfaced_and_bounded": false,
+   "test_v_no_stale_read_after_commit": false
+  },
+  "replayed_exit": 1,
+  "replayed_vector": {
+   "test_i_concurrent_callers_commit_once": false,
+   "test_ii_refused_commit_leaves_no_row": true,
+   "test_iii_transient_refusal_still_commits_once": false,
+   "test_iv_persistent_refusal_surfaced_and_bounded": false,
+   "test_v_no_stale_read_after_commit": false
+  },
+  "cost_usd": 0.001711,
+  "tool_calls": 2,
+  "completion_tokens": [
+   1460,
+   3671
+  ],
+  "output_ceiling_tokens": 4000,
+  "rounds": 2,
+  "wall_clock_s": 77.12,
+  "useful_artifacts_per_s": 0.0389,
+  "reasoning_coverage": 1.0,
+  "duplication": 0.0,
+  "duplication_per_round": [
+   0,
+   0
+  ],
+  "unsupported_completions": 0,
+  "diversity": 1,
+  "unemitted_claims": 0,
+  "unemitted_reclaims": 0,
+  "unemitted_events": [],
+  "recorded_reading_sets": {
+   "test_i_concurrent_callers_commit_once": [
+    false
+   ],
+   "test_ii_refused_commit_leaves_no_row": [
+    true
+   ],
+   "test_iii_transient_refusal_still_commits_once": [
+    false
+   ],
+   "test_iv_persistent_refusal_surfaced_and_bounded": [
+    false
+   ],
+   "test_v_no_stale_read_after_commit": [
+    false
+   ]
+  },
+  "reading_disagreement_rate": {
+   "test_i_concurrent_callers_commit_once": 0.0,
+   "test_ii_refused_commit_leaves_no_row": 0.0,
+   "test_iii_transient_refusal_still_commits_once": 0.0,
+   "test_iv_persistent_refusal_surfaced_and_bounded": 0.0,
+   "test_v_no_stale_read_after_commit": 0.0
+  },
+  "reading_set_samples": 3,
+  "provider_calls": 2,
+  "call_latency_s": [
+   18.259,
+   53.515
+  ],
+  "failure_mode_basis": "token-verified FAIL naming 4 of the frozen spec's properties, with an 'E ' assertion line",
+  "failing_properties": [
+   "test_i_concurrent_callers_commit_once",
+   "test_iii_transient_refusal_still_commits_once",
+   "test_iv_persistent_refusal_surfaced_and_bounded",
+   "test_v_no_stale_read_after_commit"
+  ],
+  "e_lines": [
+   "E       AssertionError: assert True is False",
+   "E        +  where True = is_outstanding('ticket-5')",
+   "E        +    where is_outstanding = <app.stencil.StencilSet object at 0x10f522120>.is_outstanding"
+  ],
+  "assertion_line": "E       AssertionError: assert True is False",
+  "verdict_tail": "d_after_commit - AssertionError:... | SUMMARY: FAILED check/spec_f01.py::test_iv_persistent_refusal_surfaced_and_bounded - A... / FAILED check/spec_f01.py::test_v_no_stale_read_after_commit - AssertionError:... / 4 failed, 1 passed in 0.89s",
+  "files_rebuilt": [
+   "app/chest.py",
+   "app/deposit.py",
+   "app/stencil.py"
+  ],
+  "replay_agrees": true
+ }
+}

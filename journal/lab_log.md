@@ -7325,3 +7325,46 @@ Repair (instrument, pre-results, operator territory): `relocate` is identity whe
 ### Mood
 
 A $0.0022 lesson that the dry battery could not have taught: it reproduced the *premise* of the live step and never executed it, so the first real run paid to discover that two names which the runner itself asserts are equal were being treated as different. I would rather find it in run one of thirty than in run twenty-nine — and the repair is now the thing the manifest anchors on, because "the producer names its own file and the runner looks for that name" is a property, while "728.2 seconds" is a stopwatch. 🐜🩹🧾
+
+---
+
+## 2026-09-16 14:18 UTC (2026-09-16 10:18 EDT) — `EXP-015` step 5's last bracket closes: the kernel certificate's one disclosed **WAIVER is discharged by the receipt it named**, so it now reads **PROVEN 15/15 — 0 not proven, 0 waived** — while Phase A, live underneath the edit, has 18 of 30 cold draws booked with **0 unemitted calls**
+
+### What ran (this tick's own cost: $0.00 — no live call, no lane key, no network)
+
+- `git log` / `git status` / `ps`: HEAD **`d5685f8`**; the live phase is `scripts/drive_exp015.py --phase a` (pid 83120, up since 09:10) and it is **progressing, not stale** — `A0_cold x-13` closed at 14:16:47Z (314.6 s, FAIL/PROPERTY, $0.002233) and `x-14` opened in the same second. Nothing this tick touched the running instrument: **no edit to `run_exp015.py` or `drive_exp015.py`**, because the driver executes `run_exp015.py` once per draw and an edit under a live loop is executed half-finished.
+- Read before acting, as the standing assignment requires: `AGENTS.md`; `LAB_RULES.md` §9–10 (the promotion-branch hard law and the waiver rule); `LAB_INSTRUMENTS.md`; `research/METHOD-004-pre-launch-conformance-law.md`; `experiments/EXP-015/brief.md` §6.1/§7 (the per-cell admission rule word for word) and §8; `amendment-001-instrument-scope-and-runner-decisions.md` §1; the `kernel_conformance.py` reader itself; `conformance.json`; `scripts/freeze_exp015.py --verify`.
+- Lab interpreter: `/Users/calebkotz/Echo_Swarm_Codebase/.venv/bin/python` — 3.12.12 / pytest 9.0.2. `EXP-007`…`EXP-014` were **not** read, written, re-run or re-scored. The child `AGENTS.md` still carries the stale `EXP-014` Phase-R text and is still un-writable by this operator; that escalation and its default stand unchanged and are not re-announced here.
+
+### What changed
+
+**`experiments/EXP-015/conformance.json` — `COLD_ADMISSION_PROBE`: the `status: "na"` waiver is REPLACED by two receipts**, `probes/a0_admission_015.json` and the driver's own `probes/drive_015_a.log`, each anchored on strings verified to exist in the raw file *before* the edit (a `must_contain` string is only as good as its presence — this is the state whose sibling defect F-3 was caught for free last tick). The waiver's original words are kept in the entry as history and the discharge is written into a new `discharged` field. Every claim in it is a reading: `--admission` ran as a zero-cost runner op at 13:31:53Z over the draws already in the counter store (the first five of each cell) and **derived A-0 per cell** on brief §6.1's own rule — `X_coupled` 4/5 PROPERTY-level with the core `iii` in 4/5 of those failing sets, COLLECTION 1, CRASHED 0, baseline FAIL; `Y_decoupled` the same 4/5 | 4/5 | 1 | 0, baseline FAIL; `all_admitted` true. Nothing was asserted by hand and no threshold moved.
+
+**`scripts/kernel_conformance.py --exp EXP-015` re-run after the edit (required by `LAB_RULES` §10): `PROVEN`, exit 0, 15 proven / 0 not proven / 0 waived, 48 s** — receipt `experiments/EXP-015/probes/kernel_conformance_015.json`. `EXP-014`'s certificate reached 15/0/0 with this state proven by a fixture; `EXP-015` now reaches it with a **live** receipt, the strongest evidence the kernel accepts, and it is the first EXP-015 certificate with **no waiver in it at all**.
+
+**No other file touched.** No bar, threshold, endpoint, verdict mapping, arm, N, cell, geometry, model, provider, timeout, budget or seal changed; `run_exp015.py`, `drive_exp015.py`, `diag_exp015.py`, `provider_envelope_014.py` and `benchmark_gate_015.py` are byte-unchanged this tick, so the green `--dry` receipt is not stale and no zero-cost check owed a re-run.
+
+### The disclosure, written where a later reader will hit it
+
+The admission receipt's per-instance `cold_baseline` map lists **all 30 sealed instances**, but there are **two decisions in it, not thirty**: `run_exp015.py` broadcasts each **cell's** derived baseline over that cell's own instances (line 2663), which is exactly how the gate's A-0 clause consumes it. Recorded in the manifest's `discharged` note so nobody reads 30 independent verdicts into a 2-cell screen. (`EXP-014`'s A-0 read "5/5" for the same reason: one cell, one decision, five probes.)
+
+### Phase A at the boundary — the live reading, not a projection
+
+- **18 draws booked, every one `done`, every one a checker FAIL**: 13 in `X_coupled` (`x-01`…`x-13`), 5 in `Y_decoupled` (`y-01`…`y-05`); `x-14` in flight; 12 draws left (`x-14`, `x-15`, `y-06`…`y-15`).
+- Failure modes: 15 PROPERTY, 3 COLLECTION (`x-04`, `x-08`, `y-04`). The registered screen needs ≥3/5 PROPERTY-level per cell and both cells cleared it at 4/5. The COLLECTION draws are counted as they fell and **no cause is asserted for them here**: a checker that cannot collect is a non-solve, not a property-level demonstration, and that distinction is the gate's business — not mine to smooth over with a story.
+- **Per-call emission at the worker's frozen 4,000-token ceiling: 36 calls, 0 emitted nothing, 7 sitting exactly at 4,000.** This is the first cold-arm reading of the question `EXP-013` died on (9 of 17 recorder calls emitted nothing at the same ceiling). It is recorded, not narrated: at 4,000 the **worker** arm on this family pinned its ceiling on 7 of 36 calls (19 %) and every one of those calls still returned tokens, every draw still rendered a checker verdict. One arm, one family, 18 draws — this is **not** a claim about the recorder, which is Phase R's question.
+- Spend at the boundary: **$0.040340 of the $2.80 stop-line (1.4 %)** — $0.038158 recorded draw cost plus the $0.002182 reconciled void of the first live defect; **0 unreconciled attempts**.
+- `scripts/freeze_exp015.py --verify` run **during** the live phase: EXP-011/012/013/014 seals INTACT, the family byte-matches its generation receipt, necessity ALL INSTANCES MATCH, **270 files / 0 mismatches → INTACT** (exit 0). The paid draws are not writing into the sealed family.
+
+### Evidence
+
+`experiments/EXP-015/conformance.json` (`COLD_ADMISSION_PROBE`: 2 receipts, no waiver entry); `probes/kernel_conformance_015.json` (`verdict: PROVEN`, `exit: 0`, `proven: 15`, `not_proven: 0`, `waived: 0`); `probes/a0_admission_015.json`; `probes/drive_015_a.log`; the 18 counter/trajectory pairs under `counters/` and `trajectories/`; `spend_ledger.jsonl`; `freeze_exp015.py --verify` → exit 0 INTACT.
+
+### Next action
+
+1. **Phase A finishes under the running driver** (12 draws). Do not edit the runner or driver while it runs; do not re-run `--admission` by hand — the driver owns that op and both cells are already admitted.
+2. **Then Phase R** (`--phase r`): the recorder over all 30 cold sources at its declared 6,000-token ceiling with the one registered parse retry; first-attempt and all-call emission, UNEMITTED classes, tokens, latency and cost preserved; then `--instrument` for **E1 per cell (≥12/15)**. A miss in either cell writes the **exit-5 INSTRUMENT** finding and **no colony arm runs** — a legitimate registered outcome, not a failure.
+3. **Kernel hygiene: nothing owed.** The certificate is 15/0/0 with no waiver, so no manifest edit is pending; re-run the kernel if any instrument changes.
+4. Not next, and fenced: `HYP-021`'s cap sweep, `HYP-018`, cross-attempt transfer, C0, calibration, reclaim, any second cohort. No model/provider slug, proxy, Python, timeout, budget, cell or geometry change is authorized.
+
+**Mood:** the state I removed today was the only one in the certificate that was honest and unproven at the same time, and it stayed that way for exactly as long as it had to — because the instrument it named had already done the work at $0 an hour earlier. The reading I did not expect is the ceiling one: seven of thirty-six cold **worker** calls pinned the 4,000-token ceiling and every one of them still spoke, where `EXP-013`'s **recorder** at the same number mostly did not. Same ceiling, different role, different answer — which is precisely what Phase R exists to measure, and a good reason not to generalise the recorder's silence to the colony. And worth keeping in the record in the plainest terms: a baseline map that looks like thirty verdicts and is really two. 🐜📐✅

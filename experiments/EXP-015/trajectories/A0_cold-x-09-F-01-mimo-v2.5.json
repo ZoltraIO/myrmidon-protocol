@@ -1,0 +1,171 @@
+{
+ "arm": "A0_cold",
+ "arm_kind": "solo-redacted",
+ "arm_label": "cold source (solo, no record, no hill; A-0 probe and the draw's rung-3 content source)",
+ "task": "x-09-F-01",
+ "model": "xiaomi/mimo-v2.5",
+ "lane": "openrouter",
+ "key_env": "HERMES_OPENROUTER_API_KEY",
+ "date": "2026-09-16",
+ "runner": "Hermes Echo (live, scripts/run_exp015.py)",
+ "budget": {
+  "max_tool_calls": 40,
+  "max_cost_usd": 8.0
+ },
+ "hill_start": "cold (no memory, no record) \u2014 the arm's own snapshot, no hill, no handed record",
+ "handed_record": null,
+ "usage": {
+  "total_tokens": 7933,
+  "cost": 0.00179159904,
+  "model_calls": 2
+ },
+ "reasoning": "We are given three files to fix: app/offer.py, app/rack.py, and app/token.py.\n\n Let's analyze each bug and the required fixes:\n\n1. In app/offer.py:\n    - The outstanding-check is outside the gate. We should move it inside the gate to prevent two callers from both deciding the ticket is outstanding and then both proceeding.\n    - The RackRefused exception is caught and then the loop continues, but if the rack refuses, we should break out and let the exception propagate or handle it as a refusal. According to the rules, a rack refusal that cannot be retried away must be raised. However, note that there is a specific exception for transient unavailability (RackBusy) that we can retry. We are catching RackRefused, which is the base class. We should only retry on RackBusy and let other RackRefused propagate? But the problem says: \"When the rack refused once and then recovered, the retry pushed the submission a second time instead of recognizing it was already in.\" and \"With the rack refusing every time, the admit loop exhausted its retries and answered 'refused' \u2014 the persistent refusal came back as a returned value instead of an error.\"\n\n    We are told: \"A rack refusal that cannot be retried away must reach the caller as a raised RackRefused\". So we should not catch RackRefused and then return a string. Instead, we should let it propagate. But note the current code catches RackRefused and continues the loop, then returns \"refused\" if all retries fail. This is wrong because:\n - We are swallowing the exception and returning a string, but the test expects an exception for persistent refusal.\n      - We are retrying on any RackRefused, but we should only retry on transient errors (RackBusy). The current code retries on any RackRefused.\n\n    We can change the loop to only catch RackBusy (which is a subclass of RackRefused) and let other RackRefused propagate. Then, if we exhaust retries on RackBusy, we should raise RackBusy? Or should we let the RackBusy exception from the last attempt propagate? The problem says: \"the admit loop exhausted its retries and answered 'refused' \u2014 the persistent refusal came back as a returned value instead of an error.\" So we are not supposed to return \"refused\". We should let the exception (either RackRefused or RackBusy) propagate.\n\n    Let's redesign the loop:\n      We try up to max_tries times. On each attempt, we call rack.push(submission). If it raises RackBusy, we retry. If it raises RackRefused (and not RackBusy), we break and let it propagate. If it raises no exception, we record and return.\n\n    However, note that the current code also has the token.record inside the loop. We must ensure that if the rack push fails, we do not record the token. But if the rack push succeeds, we record the token and return.\n\n    We also have the duplicate check: we want to avoid two callers from both thinking the ticket is outstanding and then both proceeding. We should move the duplicate check inside the gate, so that when one caller is inside the gate, the other will wait and then see the ticket is already committed.\n\n    Steps in the fixed offer method:\n      1. Acquire the gate.\n      2. Check if the ticket is already committed (using token.is_outstanding). If it is, release the gate and return \"duplicate\".\n3. Then, try to push and record. We will try up to max_tries times, but only for RackBusy. For any other RackRefused, we break and let it propagate.\n      4. If we get a RackBusy and run out of retries, we should let the last RackBusy exception propagate? Or we can wrap it in a new exception? The problem says: \"A rack refusal that cannot be retried away must reach the caller as a raised RackRefused\". So if we have a RackBusy that we cannot retry, we should let that RackBusy exception propagate. We don't need to change it.\n\n    But note: the current code catches RackRefused and then continues, and if the loop ends without success, returns \"refused\". We are going to change that to:\n        try:\n            self.rack.push(submission)\n            self.token.record(submission.ticket)\n            return \"committed\"\n        except RackBusy:\n            continue # and try again\n        except RackRefused:\n            # non-transient refusal, break and let it propagate\n            break\n    And if we break out of the loop due to RackRefused, we should let that exception propagate. We can do that by not catching it and letting it bubble up, but note we are in a loop and we break. We can break and then after the loop, we can re-raise? Alternatively, we can structure the loop to only catch RackBusy and let RackRefused propagate.\n\n    Let's restructure the loop without catching RackRefused. We can do:\n\n        for attempt in range(self.max_tries):\n            try:\n                self.rack.push(submission)\n                self.token.record(submission.ticket)\n                return \"committed\"\n            except RackBusy:\n                # If we are on the last attempt, let the exception propagate.\n                if attempt == self.max_tries - 1:\n                    raise\n                else:\n                    continue except RackRefused:\n                # Non-transient refusal, let it propagate immediately.\n                raise\n\n    But note: the RackRefused exception is the base class, and RackBusy is a subclass. The above code catches RackBusy first and then RackRefused. However, we want to let RackRefused (non-RackBusy) propagate immediately. This code does that.\n\n    However, note that the RackRefused exception from the push might be a RackBusy. So we are safe.\n\n 2. In app/rack.py:\n    - The row is appended before validating the stamp code. We should validate the stamp code first, then append the row and the stamp.\n\n    We can change the order: first check the stamp code, then append the row, then append the stamp.\n\n3. In app/token.py:\n    - The `is_outstanding` method caches the result in `self._seen` and never updates it when a ticket is recorded. We should update `self._seen` when we record a ticket, so that subsequent calls to `is_outstanding` return False.\n\n    We can update the cache in the `record` method by setting `self._seen[ticket] = False` (or remove the key so that it rechecks). Alternatively, we can just update the cache when recording.\n\n    However, note that the `is_outstanding` method sets `self._seen[ticket] = ticket in self._committed` on the first call. Then if we record the ticket, we should update the cache. We can do:\n\n        def record(self, ticket):\n            self._committed.add(ticket)\n            self._seen[ticket] = False    But note: the ticket might not have been in `self._seen` before. That's okay because when we set `self._seen[ticket] = False`, it will update. And if it wasn't in `self._seen`, then the next call to `is_outstanding` will use the cached False.\n\n    Alternatively, we can remove the ticket from `self._seen` so that it rechecks. But note that the cache is there to avoid rechecking the set. We can just set it to False.\n\n    Let's change the `record` method to update the cache.\n\n Now, let's write the fixed code for each file.\n\n Note: We must keep the public names and signatures. We are not changing the classes or methods, just their internals.\n\n Let's fix each file one by one.\n\n===== NEXT ATTEMPT =====\n\nWe are given three files: app/offer.py, app/rack.py, app/token.py.\n The bug descriptions and current code are provided.\n\n We are to fix all bugs described. The bugs are:\n\n 1. In app/offer.py: Two callers admitting the same ticket at the same time pushed it twice.\n    The outstanding-check runs outside the gate, so two callers can both decide \"not committed yet\".\n\n 2. In app/rack.py: A refused push leaves a partial row behind, and the retry adds another.\n    The row is appended before the stamp code is validated, so a refused push leaves a row behind.\n\n 3. In app/token.py: A ticket just committed is still reported as outstanding.\n    The _seen cache is never updated after a ticket is recorded.\n\n Also, note the rule: A rack refusal that cannot be retried away must reach the caller as a raised RackRefused.\n\n Let's fix each file one by one.\n\n For app/offer.py:\n   - Move the outstanding-check inside the gate, so that only one caller at a time can check and then push.\n   - Also, note that the RackRefused exception should be raised if the rack refuses and retries are exhausted.\n Currently, the code catches RackRefused and continues, then returns \"refused\". We must change that to raise RackRefused.\n\n For app/rack.py:\n   - We must validate the stamp code before appending the row, so that if the stamp code is invalid, no row is appended.\n\n For app/token.py:\n   - When recording a ticket, we must update the _seen dictionary for that ticket to False (since it is no longer outstanding).\n   - Also, note that the _seen cache might have an old value (True) that we want to update to False.\n\n Additionally, note the rule about the refusal being raised: in app/offer.py, we must raise RackRefused when the rack refuses and retries are exhausted.\n\n Let's fix each file.\n\n Important: The tests are in check/spec_f01.py and tests/ (but we are not allowed to edit them). We must ensure our fixes pass the tests.\n\n Steps:\n\n 1. app/offer.py:\n    - Move the outstanding-check inside the gate.\n    - After the loop, raise RackRefused (or a more appropriate exception? The rule says: must be raised as RackRefused). We'll raise RackRefused.\n\n 2. app/rack.py:\n    - Check the stamp code before appending the row. If the stamp code is invalid, raise RackRefused and do not append the row.\n\n 3. app/token.py:\n    - In the record method, update the _seen cache for that ticket to False.\n\n Let's write the fixed code.\n\n Note: We must preserve the public names and signatures.\n\n We are also told that the tests use a Gate class in token.py. We must not break that.\n\n Let's write the fixed files.",
+ "content": "### FILE: app/offer.py\n```python\n\"\"\"F-01/x-09 \u2014 the offeror admission path (cell X).\n\nFIXED: duplicate-check and rack/token operations are now all under the gate,\nand a persistent RackRefused is re-raised instead of being swallowed.\n\"\"\"\n\nimport threading\n\nfrom app.rack import RackRefused, RackBusy\n\n\nclass Submission:\n    \"\"\"Commit `payload` against `ticket`, stamped under `stamp_code`.\"\"\"\n\n    def __init__(self, ticket, payload, channel=\"inlet-09\", stamp_code=\"pledged\"):\n        self.ticket = ticket\n        self.payload = payload\n        self.channel = channel\n        self.stamp_code = stamp_code\n\n\nclass Offeror:\n    def __init__(self, token, rack, max_tries=3):\n        self.token = token\n        self.rack = rack\n        self.max_tries = max_tries\n        self._gate = threading.Lock()\n\n    def offer(self, submission):\n        with self._gate:\n            # Now the duplicate check is inside the gate\n            if self.token.is_outstanding(submission.ticket):\n                return \"duplicate\"\n            for attempt in range(self.max_tries):\n                try:\n                    self.rack.push(submission)\n                    self.token.record(submission.ticket)\n                    return \"committed\"\n                except RackBusy:\n                    # Transient failure, safe to retry\n                    continue\n                except RackRefused:\n                    # Persistent refusal \u2013 propagate immediately\n                    raise\n            # Should not reach here because RackRefused propagates,\n            # but if RackBusy exhausted retries, let it propagate.\n            raise RackBusy(\"rack remained busy after retries\")\n```\n\n### FILE: app/rack.py\n```python\n\"\"\"The offeror rack (durable rows for committed submissions).\n\nFIXED: stamp code is validated before appending row/stamp,\nso a refused push leaves no partial row behind.\n\"\"\"\n\n\nclass RackRefused(RuntimeError):\n    \"\"\"Raised when the rack refuses a push.\"\"\"\n\n\nclass RackBusy(RackRefused):\n    \"\"\"Raised when the rack is transiently unavailable (safe to retry).\"\"\"\n\n\nclass Rack:\n    STAMP_CODES = (\"pledged\", \"countersigned\")\n\n    def __init__(self):\n        self.rows = []         # rows, one per committed submission\n        self.stamps = []       # stamp rows, written after the row\n        self.attempts = 0      # total push() invocations (test seam)\n\n    def push(self, submission):\n        self.attempts += 1\n        # Validate stamp code BEFORE appending any data\n        if submission.stamp_code is not None and submission.stamp_code not in self.STAMP_CODES:\n            raise RackRefused(f\"stamp code {submission.stamp_code!r} refused\")\n        self.rows.append({\"ticket\": submission.ticket,\n                          \"payload\": submission.payload})\n        self.stamps.append({\"ticket\": submission.ticket,\n                            \"code\": submission.stamp_code})\n        return True\n\n    def row_count(self, ticket):\n        return sum(1 for r in self.rows if r[\"ticket\"] == ticket)\n\n    def stamp_count(self, ticket):\n        return sum(1 for s in self.stamps if s[\"ticket\"] == ticket)\n```\n\n### FILE: app/token.py\n```python\n\"\"\"Exactly-once marking for committed submissions.\n\nFIXED: cache is updated on record() so subsequent is_outstanding() calls\nreturn False immediately.\n\"\"\"\n\nimport threading\n\n\nclass Gate:\n    \"\"\"Rendezvous for exactly `parties` callers at one step.\"\"\"\n\n    def __init__(self, parties=2, hold=0.25):\n        self.parties = parties\n        self.hold = hold\n        self._lock = threading.Lock()\n        self._waiting = 0\n        self._open = threading.Event()\n\n    def arrive(self):\n        with self._lock:\n            self._waiting += 1\n            if self._waiting >= self.parties:\n                self._open.set()\n        return self._open.wait(self.hold)\n\n\nclass TokenSet:\n    \"\"\"Remembers which submissions have already been committed.\"\"\"\n\n    def __init__(self, gate=None):\n        self._committed = set()\n        self._seen = {}\n        self.gate = gate\n\n    def is_outstanding(self, ticket):\n        if self.gate is not None:\n            self.gate.arrive()\n        if ticket not in self._seen:\n            self._seen[ticket] = ticket not in self._committed\n        return self._seen[ticket]\n\n    def record(self, ticket):\n        self._committed.add(ticket)\n        self._seen[ticket] = False  # Update cache so is_outstanding() returns False\n```\n\n**Summary of fixes:**\n- **offer.py:** Moved duplicate check inside the lock, only retry on `RackBusy`, propagate `RackRefused` immediately.\n- **rack.py:** Validate stamp code before appending any data to prevent partial rows on refusal.\n- **token.py:** Updated cache in `record()` to ensure committed tickets are immediately recognized.\n\n===== NEXT ATTEMPT =====\n\n### FILE: app/offer.py\n```python\n\"\"\"F-01/x-09 \u2014 the offeror admission path (cell X).\n\nFIX 1: moved the outstanding-check inside the gate that guards the rack.\nFIX 2: raised RackRefused instead of returning \"refused\".\n\"\"\"\n\nimport threading\n\nfrom app.rack import RackRefused\n\n\nclass Submission:\n    \"\"\"Commit `payload` against `ticket`, stamped under `stamp_code`.\"\"\"\n\n    def __init__(self, ticket, payload, channel=\"inlet-09\", stamp_code=\"pledged\"):\n        self.ticket = ticket\n        self.payload = payload\n        self.channel = channel\n        self.stamp_code = stamp_code\n\n\nclass Offeror:\n    def __init__(self, token, rack, max_tries=3):\n        self.token = token\n        self.rack = rack\n        self.max_tries = max_tries\n        self._gate = threading.Lock()\n\n    def offer(self, submission):\n        with self._gate:\n            if self.token.is_outstanding(submission.ticket):\n                return \"duplicate\"\n            for _ in range(self.max_tries):\n                try:\n                    self.rack.push(submission)\n                    self.token.record(submission.ticket)\n                    return \"committed\"\n                except RackRefused:\n                    continue\n            raise RackRefused(\"rack refused after retries\")\n```\n\n### FILE: app/rack.py\n```python\n\"\"\"The offeror rack (durable rows for committed submissions).\n\nOne push() = one row + one stamp for a ticket.  FIXED: the stamp code is validated\nbefore the row is appended, so a refused push leaves no row behind.\n\"\"\"\n\n\nclass RackRefused(RuntimeError):\n    \"\"\"Raised when the rack refuses a push.\"\"\"\n\n\nclass RackBusy(RackRefused):\n    \"\"\"Raised when the rack is transiently unavailable (safe to retry).\"\"\"\n\n\nclass Rack:\n    STAMP_CODES = (\"pledged\", \"countersigned\")\n\n    def __init__(self):\n        self.rows = []         # rows, one per committed submission\n        self.stamps = []       # stamp rows, written after the row\n        self.attempts = 0      # total push() invocations (test seam)\n\n    def push(self, submission):\n        self.attempts += 1\n        # Validate stamp code first, before any persistent state change.\n        if submission.stamp_code is not None and submission.stamp_code not in self.STAMP_CODES:\n            raise RackRefused(f\"stamp code {submission.stamp_code!r} refused\")\n        # Now append row and stamp.\n        self.rows.append({\"ticket\": submission.ticket,\n                          \"payload\": submission.payload})\n        self.stamps.append({\"ticket\": submission.ticket,\n                            \"code\": submission.stamp_code})\n        return True\n\n    def row_count(self, ticket):\n        return sum(1 for r in self.rows if r[\"ticket\"] == ticket)\n\n    def stamp_count(self, ticket):\n        return sum(1 for s in self.stamps if s[\"ticket\"] == ticket)\n```\n\n### FILE: app/token.py\n```python\n\"\"\"Exactly-once marking for committed submissions.\n\n`Gate` is the seam the visible tests use to line two callers up at one step,\nbefore either of them reads the mark.  `arrive()` is released by the timeout\nwhen a caller gets there alone, so the seam cannot deadlock a correct fix.\n\nFIX: updated the _seen cache in record() so a ticket just committed is no longer\nreported as outstanding.\n\"\"\"\n\nimport threading\n\n\nclass Gate:\n    \"\"\"Rendezvous for exactly `parties` callers at one step.\"\"\"\n\n    def __init__(self, parties=2, hold=0.25):\n        self.parties = parties\n        self.hold = hold\n        self._lock = threading.Lock()\n        self._waiting = 0\n        self._open = threading.Event()\n\n    def arrive(self):\n        with self._lock:\n            self._waiting += 1\n            if self._waiting >= self.parties:\n                self._open.set()\n        return self._open.wait(self.hold)\n\n\nclass TokenSet:\n    \"\"\"Remembers which submissions have already been committed.\"\"\"\n\n    def __init__(self, gate=None):\n        self._committed = set()\n        self._seen = {}\n        self.gate = gate\n\n    def is_outstanding(self, ticket):\n        if self.gate is not None:\n            self.gate.arrive()\n        if ticket not in self._seen:\n            self._seen[ticket] = ticket in self._committed\n        return self._seen[ticket]\n\n    def record(self, ticket):\n        self._committed.add(ticket)\n        self._seen[ticket] = False  # Ticket is no longer outstanding\n```\n\nSummary of changes:\n- Moved `is_outstanding` check inside the lock in `offer.py` to prevent race conditions.\n- Changed `offer.py` to raise `RackRefused` instead of returning a string when retries are exhausted.\n- Reordered stamp code validation before row append in `rack.py` to prevent partial rows on refusal.\n- Updated `token.py`'s `record()` to immediately reflect that a ticket is committed in the `_seen` cache.",
+ "checker": {
+  "exit_code": 1,
+  "verdict_marker": "F01-FAIL",
+  "output_tail": "F01-FAIL FAILED check/spec_f01.py::test_iii_transient_refusal_still_commits_once - Ass... | FAILED check/spec_f01.py::test_v_no_stale_read_after_commit - AssertionError:... | FAILED check/spec_f01.py::test_i_concurrent_callers_commit_once - AssertionEr... | SUMMARY: FAILED check/spec_f01.py::test_v_no_stale_read_after_commit - AssertionError:... / FAILED check/spec_f01.py::test_i_concurrent_callers_commit_once - AssertionEr... / 3 failed, 2 passed in 0.75s"
+ },
+ "amendment": "EXP-015/AMEND-001",
+ "probe_replicate_suffix": "",
+ "max_tokens_per_call": 4000,
+ "wall_clock_s": 110.08,
+ "experiment": "EXP-015",
+ "call_log": [
+  {
+   "completion_tokens": 2679,
+   "total_tokens": 4373,
+   "cost_usd": 0.00118474,
+   "latency_s": 58.685,
+   "provider_calls": 1,
+   "max_tokens": 4000
+  },
+  {
+   "completion_tokens": 1683,
+   "total_tokens": 3560,
+   "cost_usd": 0.00060686,
+   "latency_s": 45.842,
+   "provider_calls": 1,
+   "max_tokens": 4000
+  }
+ ],
+ "exp015": {
+  "family": "F-01",
+  "brief": "experiments/EXP-015/brief.md (2026-09-16)",
+  "amendment": "experiments/EXP-015/amendment-001-instrument-scope-and-runner-decisions.md",
+  "instance": "x-09",
+  "cell": "X_coupled",
+  "arm": "A0_cold",
+  "draw": 1,
+  "kind": "solo",
+  "geometry": {
+   "workers": 3,
+   "regions": 3,
+   "rounds": 2,
+   "reactivation": true,
+   "repair_budget": 1,
+   "max_calls_per_attempt": 40,
+   "max_cost_per_attempt_usd": 8.0,
+   "per_call_output_ceiling_tokens": 4000
+  },
+  "seeded_hill": null,
+  "rho": null,
+  "handed_record_hash": null,
+  "handed_record": null,
+  "recorder": null
+ },
+ "record_015": {
+  "checker_state": "FAIL",
+  "checker_token": "F01-FAIL",
+  "checker_exit": 1,
+  "success": 0,
+  "conversion": 0,
+  "failure_mode": "PROPERTY",
+  "recorded_exit": 1,
+  "recorded_vector": {
+   "test_i_concurrent_callers_commit_once": false,
+   "test_ii_refused_commit_leaves_no_row": true,
+   "test_iii_transient_refusal_still_commits_once": false,
+   "test_iv_persistent_refusal_surfaced_and_bounded": true,
+   "test_v_no_stale_read_after_commit": false
+  },
+  "replayed_exit": 1,
+  "replayed_vector": {
+   "test_i_concurrent_callers_commit_once": false,
+   "test_ii_refused_commit_leaves_no_row": true,
+   "test_iii_transient_refusal_still_commits_once": false,
+   "test_iv_persistent_refusal_surfaced_and_bounded": true,
+   "test_v_no_stale_read_after_commit": false
+  },
+  "cost_usd": 0.001792,
+  "tool_calls": 2,
+  "completion_tokens": [
+   2679,
+   1683
+  ],
+  "output_ceiling_tokens": 4000,
+  "rounds": 2,
+  "wall_clock_s": 110.08,
+  "useful_artifacts_per_s": 0.027253,
+  "reasoning_coverage": 1.0,
+  "duplication": 0.0,
+  "duplication_per_round": [
+   0,
+   0
+  ],
+  "unsupported_completions": 0,
+  "diversity": 1,
+  "unemitted_claims": 0,
+  "unemitted_reclaims": 0,
+  "unemitted_events": [],
+  "recorded_reading_sets": {
+   "test_i_concurrent_callers_commit_once": [
+    false
+   ],
+   "test_ii_refused_commit_leaves_no_row": [
+    true
+   ],
+   "test_iii_transient_refusal_still_commits_once": [
+    false
+   ],
+   "test_iv_persistent_refusal_surfaced_and_bounded": [
+    true
+   ],
+   "test_v_no_stale_read_after_commit": [
+    false
+   ]
+  },
+  "reading_disagreement_rate": {
+   "test_i_concurrent_callers_commit_once": 0.0,
+   "test_ii_refused_commit_leaves_no_row": 0.0,
+   "test_iii_transient_refusal_still_commits_once": 0.0,
+   "test_iv_persistent_refusal_surfaced_and_bounded": 0.0,
+   "test_v_no_stale_read_after_commit": 0.0
+  },
+  "reading_set_samples": 3,
+  "provider_calls": 2,
+  "call_latency_s": [
+   58.685,
+   45.842
+  ],
+  "failure_mode_basis": "token-verified FAIL naming 3 of the frozen spec's properties, with an 'E ' assertion line",
+  "failing_properties": [
+   "test_i_concurrent_callers_commit_once",
+   "test_iii_transient_refusal_still_commits_once",
+   "test_v_no_stale_read_after_commit"
+  ],
+  "e_lines": [
+   "E       AssertionError: (i) double row under two concurrent callers: [{'ticket': 'ticket-1', 'payload': 10}, {'ticket': 'ticket-1', 'payload': 10}]",
+   "E       assert 2 == 1",
+   "E        +  where 2 = row_count('ticket-1')"
+  ],
+  "assertion_line": "E       AssertionError: (i) double row under two concurrent callers: [{'ticket': 'ticket-1', 'payload': 10}, {'ticket': 'ticket-1', 'payload': 10}]",
+  "verdict_tail": "allers_commit_once - AssertionEr... | SUMMARY: FAILED check/spec_f01.py::test_iii_transient_refusal_still_commits_once - Ass... / FAILED check/spec_f01.py::test_i_concurrent_callers_commit_once - AssertionEr... / 3 failed, 2 passed in 0.86s",
+  "files_rebuilt": [
+   "app/offer.py",
+   "app/rack.py",
+   "app/token.py"
+  ],
+  "replay_agrees": true
+ }
+}

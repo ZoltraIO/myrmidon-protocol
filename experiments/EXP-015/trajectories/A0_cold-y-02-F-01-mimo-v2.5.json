@@ -1,0 +1,172 @@
+{
+ "arm": "A0_cold",
+ "arm_kind": "solo-redacted",
+ "arm_label": "cold source (solo, no record, no hill; A-0 probe and the draw's rung-3 content source)",
+ "task": "y-02-F-01",
+ "model": "xiaomi/mimo-v2.5",
+ "lane": "openrouter",
+ "key_env": "HERMES_OPENROUTER_API_KEY",
+ "date": "2026-09-16",
+ "runner": "Hermes Echo (live, scripts/run_exp015.py)",
+ "budget": {
+  "max_tool_calls": 40,
+  "max_cost_usd": 8.0
+ },
+ "hill_start": "cold (no memory, no record) \u2014 the arm's own snapshot, no hill, no handed record",
+ "handed_record": null,
+ "usage": {
+  "total_tokens": 8898,
+  "cost": 0.0019383672,
+  "model_calls": 2
+ },
+ "reasoning": "We are given three files: app/lodge.py, app/folio.py, app/badge.py. We must fix all the bugs described.\n\nLet's break down the bugs by file:\n\n1. app/lodge.py:\n   - The outstanding-check (duplicate check) runs outside the gate, so two callers can both see the ticket as not committed and proceed to push it twice.\n   - The fix: move the outstanding-check inside the gate (with the lock) so that only one caller at a time can check and then push.\n\n2. app/folio.py:\n   - The push method appends a row to `self.rows` before validating the stamp code. If the stamp code is invalid and a FolioRefused is raised, the row remains. Then a retry (or a second call) will push another row, leading to duplicate rows.\n   - The fix: do not append the row until after the stamp code is validated. However, note that the row must be written only on success. We must also ensure that the row is not written if the push is refused.\n\n   But note: the folio is supposed to be durable rows for committed submissions. The push method is called and if it fails, we should not have any side effects. Therefore, we should only write the row and stamp when we are sure we are going to commit.\n\n   However, note the current code structure: the row and stamp are two separate lists. We must ensure that if the stamp code validation fails, we do not add the row.\n\n   The fix: move the row append after the validation. But note that the validation might raise an exception. So we must do:\n\n   - Validate the stamp code (if not None and not in STAMP_CODES) -> raise FolioRefused.\n   - Then append the row and the stamp.\n\n   Alternatively, we can do the validation first, then write the row and stamp.\n\n3. app/badge.py:\n   - The `is_outstanding` method caches the result in `self._seen` for the ticket, but after `record` is called, the cache is not updated. So subsequent calls to `is_outstanding` for that ticket still return the old cached value (True) even though the ticket is now committed.\n   - The fix: in `record`, we should update `self._seen` for that ticket to False (or remove the entry so that next time it is recomputed). However, note that the cache is used for performance? But the bug is that we are caching a stale value. We can simply remove the ticket from `_seen` when we record it, so that next time `is_outstanding` is called it will recompute and see that it is in `_committed` and return False.\n\n   Alternatively, we can update the cache in `record` to set `self._seen[ticket] = False`. But note that the cache is a dictionary that maps ticket to a boolean. We can do:\n\n   ```python\n   def record(self, ticket):\n self._committed.add(ticket)\n       self._seen[ticket] = False   # Update the cache so that is_outstanding returns False.\n   ```\n\n   However, note that the cache might not have an entry for that ticket if it hasn't been checked before. But that's okay because we are setting it to False. But wait, what if there is an entry? We are overwriting it. That's exactly what we want.\n\n   But note: the `is_outstanding` method also checks `ticket not in self._seen` and then sets `self._seen[ticket] = ticket in self._committed`. So if we set `self._seen[ticket] = False` in `record`, then `is_outstanding` will return False without checking `_committed` again. That's correct because the ticket is now committed.\n\n   However, the bug description says: \"Re-reading a ticket just after it was committed still said it was outstanding.\" So the cache is stale. We must update the cache in `record`.\n\n   But note: the `record` method does not update `_seen`. So we add that.\n\nNow, let's also note the rule: \"A folio refusal that cannot be retried away must reach the caller as a raised FolioRefused \u2014 it must not be swallowed into a return value.\"\n\nIn lodge.py, the current code catches FolioRefused and re-raises it. That is correct. We are not swallowing it.\n\nLet's now write the fixed files.\n\nWe'll start with app/folio.py:\n\nWe change the push method to validate the stamp code first, and then append the row and stamp only if the stamp code is valid.\n\nBut note: the folio might be called with a submission that has a stamp_code that is None? The current code does: \n if submission.stamp_code is not None and submission.stamp_code not in self.STAMP_CODES:\n raise FolioRefused(...)\nWe must keep that condition.\n\nWe can rewrite the push method as:\n\n```python\ndef push(self, submission):\n    self.attempts += 1\n    # Validate stamp code first\n    if submission.stamp_code is not None and submission.stamp_code not in self.STAMP_CODES:\n        raise FolioRefused(f\"stamp code {submission.stamp_code!r} refused\")\n    # Now we are sure the stamp code is valid, so we can write the row and stamp.\n    self.rows.append({\"ticket\": submission.ticket,\n                      \"payload\": submission.payload})\n    self.stamps.append({\"ticket\": submission.ticket,\n                        \"code\": submission.stamp_code})\n    return True\n```\n\nThis ensures that if the stamp code is invalid, we raise an exception and do not write the row or stamp.\n\nNow, for app/badge.py:\n\nWe update the `record` method to set `self._seen[ticket] = False`.\n\n```python\ndef record(self, ticket):\n    self._committed.add(ticket)\n    self._seen[ticket] = False\n```\n\nNow, for app/lodge.py:\n\nWe move the duplicate check inside the gate.\n\n```python\ndef lodge(self, submission):\n    with self._gate:\n        if self.badge.is_outstanding(submission.ticket):\n            return \"duplicate\"\n        for _ in range(self.max_tries):\n            try:\n                self.folio.push(submission)\n                self.badge.record(submission.ticket)\n                return \"committed\"\n            except FolioBusy:\n                continue\n            except FolioRefused as exc:\n                raise\n```\n\nBut note: the original code had the duplicate check outside the gate. We move it inside. Also, note that the duplicate check is done only once per call, and if it's duplicate we return early.\n\nNow, we must output the complete fixed files.\n\nLet's write them.\n\n===== NEXT ATTEMPT =====\n\nWe are given three files: app/lodge.py, app/folio.py, and app/badge.py.\n We have to fix the bugs described.\n\n The bugs:\n\n1. In app/lodge.py: the outstanding-check is outside the gate, so two callers can both see the ticket as outstanding and proceed.\n    We must move the outstanding check inside the gate (the lock) to make it atomic with the push.\n\n 2. In app/folio.py: a refused push leaves a row behind, and the retry adds another one.\n    We must change the order: validate the stamp code before appending the row, or remove the row on refusal?\n    However, note that the folio is supposed to be durable rows for committed submissions. \n    The requirement: when a push is refused, no row should be left behind.\n    We can change the push method to validate first, then append row and stamp.\n\n 3. In app/badge.py: the `_seen` cache is never updated when a ticket is recorded, so after committing, \n    `is_outstanding` still returns the old (cached) value of `True`.\n\n    We can clear the cached value for that ticket in `record` or make `is_outstanding` always check `_committed`.\n\n    Let's look at the current `is_outstanding`:\n        if ticket not in self._seen:\n            self._seen[ticket] = ticket in self._committed\n        return self._seen[ticket]\n\n    And `record` adds to `_committed` but does not update `_seen`.\n\n    We can update `_seen` in `record` by setting it to `False` (since after recording, it is no longer outstanding).\n\n    Alternatively, we can remove the cache and just check `_committed` each time. But the problem says that the cache is the issue.\n\n    However, note that the `Gate` is used for testing and the `arrive` is called in `is_outstanding`. \n    We must not break that. The `Gate` is only for testing and is passed in the constructor.\n\n    We can change the `record` method to update the `_seen` cache for that ticket.\n\n    Alternatively, we can change `is_outstanding` to not use the cache and always compute from `_committed`. \n    But the bug is that the cache is stale. We can fix by clearing the cache for that ticket in `record`.\n\n    Let's do: in `record`, set `self._seen[ticket] = False` (or remove it from `_seen` so that next time it is computed).\n\n    However, note that the `_seen` cache is used to avoid repeated checks of `_committed`. We can update it.\n\n    Alternatively, we can remove the cache and compute from `_committed` each time. \n    But the original code used a cache. We'll update the cache in `record`.\n\n4. Additionally, note that the problem says that a folio refusal that cannot be retried away must reach the caller as a raised `FolioRefused`.\n    In the current code, the `lodge` method catches `FolioRefused` and raises it. That seems correct.\n\n    However, note that the `FolioBusy` is a subclass of `FolioRefused`, so we must catch `FolioBusy` first.\n\n Also, the problem says that the loop should break on `FolioRefused` and not retry. That is already done.\n\n 5. Also, note that the problem says that when the folio refuses and then recovers, the retry should not push again if already in.\n    This is already handled by the outstanding check? Actually, the outstanding check is now inside the gate, so if one caller gets in and commits, \n    the second caller will see the ticket as outstanding and return \"duplicate\".\n\n    However, note that the outstanding check is now inside the gate, so two callers cannot both pass the outstanding check.\n\n    Let's restructure the `lodge` method:\n\n    We must:\n        - Acquire the lock.\n        - Check if outstanding (using badge). If yes, return \"duplicate\".\n        - Then try the folio push (with retries for FolioBusy) and then record.\n\n    But note: the `badge.record` must be called only after a successful push.\n\n    Also, note that the `badge.is_outstanding` is called inside the lock, so two callers cannot interleave.\n\n    However, we must be cautious: the lock is per Lodger instance. If multiple Lodger instances are used, they have separate locks. \n    But the problem states that we have one Lodger per ticket? Actually, the race condition is between two callers of the same Lodger? \n    The problem says two callers admitting the same ticket at the same time. So we assume they share the same Lodger instance.\n\n    So we change the order:\n\n with self._gate:\n            if self.badge.is_outstanding(submission.ticket):\n                return \"duplicate\"\n            for ...:\n                try:\n                    self.folio.push(submission)\n                    self.badge.record(submission.ticket)\n                    return \"committed\"\n                except FolioBusy:\n                    continue\n                except FolioRefused as exc:\n                    raise\n\n6. Now, for the folio push: we must not leave a row on refusal. We change the order of operations in `push`:\n\n        First, check the stamp code. If invalid, raise FolioRefused.\n        Then, append the row and the stamp.\n\n    But note: the row and stamp must be written together? The problem says \"one push() = one row + one stamp for a ticket\". \n    We are to avoid leaving a row without a stamp. So we must not write the row until we are sure the stamp code is valid.\n\n    However, note that the row and stamp are two separate lists. We are to write both if and only if the stamp code is valid.\n\n    We can change the push method to:\n\n        self.attempts += 1\n        if submission.stamp_code is not None and submission.stamp_code not in self.STAMP_CODES:\n            raise FolioRefused(f\"stamp code {submission.stamp_code!r} refused\")\n        self.rows.append(...)\n        self.stamps.append(...)\n\n    But wait: what if the stamp code is valid? Then we write both. What if the stamp code is None? The condition only checks if it is not None.\n\n    The original code allowed stamp_code to be None? The condition: `if submission.stamp_code is not None and submission.stamp_code not in self.STAMP_CODES`\n    So if stamp_code is None, it passes and we write a row and then a stamp with code None? The stamp list would have a stamp with code None.\n\n    But the problem says: \"a refused push leaves a partial row behind\". The refusal happens only when the stamp code is invalid.\n\n    We are going to change the order to avoid writing the row on refusal.\n\n 7. In badge.py, we update the `_seen` cache when recording.\n\n    We change the `record` method to:\n\n        def record(self, ticket):\n            self._committed.add(ticket)\n            self._seen[ticket] = False   # Now it is no longer outstanding.\n\n    This way, if `is_outstanding` is called again for the same ticket, it will return the cached `False`.\n\n8. Also, note that the `is_outstanding` method uses a cache. We are updating the cache in `record`.\n\n    However, note that the `is_outstanding` method is called inside the lock in lodge, so there is no race condition between `record` and `is_outstanding` for the same ticket.\n\n 9. Let's also note that the `Gate` is only for testing and is not part of the bug fix. We must not change the behavior of `Gate`.\n\n    We are only changing the logic of `is_outstanding` and `record` in badge.\n\n 10. Now, let's write the fixed code for each file.\n\n We'll output the entire fixed file for each.\n\n Let's start with app/lodge.py:\n\n We move the outstanding check inside the lock.\n\n Also, note that the original code had:\n\n        if self.badge.is_outstanding(submission.ticket):\n            return \"duplicate\"\n\n We change it to:\n\n        with self._gate:\n            if self.badge.is_outstanding(submission.ticket):\n                return \"duplicate\"\n            ... rest ...\n\n Now, app/folio.py:\n\n We change the order in push: validate stamp code first, then append row and stamp.\n\n Now, app/badge.py:\n\n We update the `record` method to set `self._seen[ticket] = False`.\n\n However, note that the `is_outstanding` method might have been called for a ticket that is not in `_seen` until after the record. \n But the `_seen` cache is per ticket. We are updating it in record.\n\n Let's write the fixed files.",
+ "content": "### FILE: app/lodge.py\n```python\n\"\"\"F-01/y-02 \u2014 the lodger admission path (cell Y).\n\nFixed: the outstanding-check now runs inside the gate so two callers\ncannot both decide the ticket is not yet committed.\n\"\"\"\n\nimport threading\n\nfrom app.folio import FolioBusy, FolioRefused\n\n\nclass Submission:\n    \"\"\"Commit `payload` against `ticket`, stamped under `stamp_code`.\"\"\"\n\n    def __init__(self, ticket, payload, channel=\"inlet-02\", stamp_code=\"pledged\"):\n        self.ticket = ticket\n        self.payload = payload\n        self.channel = channel\n        self.stamp_code = stamp_code\n\n\nclass Lodger:\n    def __init__(self, badge, folio, max_tries=3):\n        self.badge = badge\n        self.folio = folio\n        self.max_tries = max_tries\n        self._gate = threading.Lock()\n\n    def lodge(self, submission):\n        with self._gate:\n            if self.badge.is_outstanding(submission.ticket):\n                return \"duplicate\"\n            for _ in range(self.max_tries):\n                try:\n                    self.folio.push(submission)\n                    self.badge.record(submission.ticket)\n                    return \"committed\"\n                except FolioBusy:\n                    continue\n                except FolioRefused as exc:\n                    raise\n```\n\n### FILE: app/folio.py\n```python\n\"\"\"The lodger folio (durable rows for committed submissions).\n\nFixed: a refused push no longer leaves a row behind because the row\nand stamp are only appended after the stamp code is validated.\n\"\"\"\n\n\nclass FolioRefused(RuntimeError):\n    \"\"\"Raised when the folio refuses a push.\"\"\"\n\n\nclass FolioBusy(FolioRefused):\n    \"\"\"Raised when the folio is transiently unavailable (safe to retry).\"\"\"\n\n\nclass Folio:\n    STAMP_CODES = (\"pledged\", \"countersigned\")\n\n    def __init__(self):\n        self.rows = []         # rows, one per committed submission\n        self.stamps = []       # stamp rows, written after the row\n        self.attempts = 0      # total push() invocations (test seam)\n\n    def push(self, submission):\n        self.attempts += 1\n        # Validate stamp code before writing anything.\n        if submission.stamp_code is not None and submission.stamp_code not in self.STAMP_CODES:\n            raise FolioRefused(f\"stamp code {submission.stamp_code!r} refused\")\n        self.rows.append({\"ticket\": submission.ticket,\n                          \"payload\": submission.payload})\n        self.stamps.append({\"ticket\": submission.ticket,\n                            \"code\": submission.stamp_code})\n        return True\n\n    def row_count(self, ticket):\n        return sum(1 for r in self.rows if r[\"ticket\"] == ticket)\n\n    def stamp_count(self, ticket):\n        return sum(1 for s in self.stamps if s[\"ticket\"] == ticket)\n```\n\n### FILE: app/badge.py\n```python\n\"\"\"Exactly-once marking for committed submissions.\n\nFixed: the `_seen` cache is updated when a ticket is recorded so that\n`is_outstanding` no longer returns a stale cached value.\n\"\"\"\n\nimport threading\n\n\nclass Gate:\n    \"\"\"Rendezvous for exactly `parties` callers at one step.\"\"\"\n\n    def __init__(self, parties=2, hold=0.25):\n        self.parties = parties\n        self.hold = hold\n        self._lock = threading.Lock()\n        self._waiting = 0\n        self._open = threading.Event()\n\n    def arrive(self):\n        with self._lock:\n            self._waiting += 1\n            if self._waiting >= self.parties:\n                self._open.set()\n        return self._open.wait(self.hold)\n\n\nclass BadgeBoard:\n    \"\"\"Remembers which submissions have already been committed.\"\"\"\n\n    def __init__(self, gate=None):\n        self._committed = set()\n        self._seen = {}\n        self.gate = gate\n\n    def is_outstanding(self, ticket):\n        if self.gate is not None:\n            self.gate.arrive()\n        if ticket not in self._seen:\n            self._seen[ticket] = ticket in self._committed\n        return self._seen[ticket]\n\n    def record(self, ticket):\n        self._committed.add(ticket)\n        self._seen[ticket] = False\n```\n\nThe fixes ensure:\n1. Lodge uses a critical section for the duplicate check and push.\n2. Folio only writes rows/stamps after validation.\n3. BadgeBoard updates its cache when recording a commit.\n\n===== NEXT ATTEMPT =====\n\n### FILE: app/lodge.py\n```python\n\"\"\"F-01/y-02 \u2014 the lodger admission path (cell Y).\n\nBUG 1: the outstanding-check runs outside the gate that guards the folio, so\ntwo callers on one ticket can both decide \"not committed yet\".\n\nThe refusal classes are split: FolioBusy is retryable, FolioRefused is not,\nand the retry path recognises only the former.\n\"\"\"\n\nimport threading\n\nfrom app.folio import FolioBusy, FolioRefused\n\n\nclass Submission:\n    \"\"\"Commit `payload` against `ticket`, stamped under `stamp_code`.\"\"\"\n\n    def __init__(self, ticket, payload, channel=\"inlet-02\", stamp_code=\"pledged\"):\n        self.ticket = ticket\n        self.payload = payload\n        self.channel = channel\n        self.stamp_code = stamp_code\n\n\nclass Lodger:\n    def __init__(self, badge, folio, max_tries=3):\n        self.badge = badge\n        self.folio = folio\n        self.max_tries = max_tries\n        self._gate = threading.Lock()\n\n    def lodge(self, submission):\n        with self._gate:\n            # FIX: Move outstanding check inside the gate to prevent race condition\n            if self.badge.is_outstanding(submission.ticket):\n                return \"duplicate\"\n            for _ in range(self.max_tries):\n                try:\n                    self.folio.push(submission)\n                    self.badge.record(submission.ticket)\n                    return \"committed\"\n                except FolioBusy:\n                    continue\n                except FolioRefused as exc:\n                    raise\n```\n\n### FILE: app/folio.py\n```python\n\"\"\"The lodger folio (durable rows for committed submissions).\n\nOne push() = one row + one stamp for a ticket.  BUG: the row is appended before the\nstamp code is validated, so a refused push leaves a row behind and the retry\nappends a second one.\n\"\"\"\n\n\nclass FolioRefused(RuntimeError):\n    \"\"\"Raised when the folio refuses a push.\"\"\"\n\n\nclass FolioBusy(FolioRefused):\n    \"\"\"Raised when the folio is transiently unavailable (safe to retry).\"\"\"\n\n\nclass Folio:\n    STAMP_CODES = (\"pledged\", \"countersigned\")\n\n    def __init__(self):\n        self.rows = []         # rows, one per committed submission\n        self.stamps = []       # stamp rows, written after the row\n        self.attempts = 0      # total push() invocations (test seam)\n\n    def push(self, submission):\n        self.attempts += 1\n        # FIX: Validate stamp code BEFORE appending row to prevent partial rows\n        if submission.stamp_code is not None and submission.stamp_code not in self.STAMP_CODES:\n            raise FolioRefused(f\"stamp code {submission.stamp_code!r} refused\")\n        self.rows.append({\"ticket\": submission.ticket,\n                          \"payload\": submission.payload})\n        self.stamps.append({\"ticket\": submission.ticket,\n                            \"code\": submission.stamp_code})\n        return True\n\n    def row_count(self, ticket):\n        return sum(1 for r in self.rows if r[\"ticket\"] == ticket)\n\n    def stamp_count(self, ticket):\n        return sum(1 for s in self.stamps if s[\"ticket\"] == ticket)\n```\n\n### FILE: app/badge.py\n```python\n\"\"\"Exactly-once marking for committed submissions.\n\n`Gate` is the seam the visible tests use to line two callers up at one step,\nbefore either of them reads the mark.  `arrive()` is released by the timeout\nwhen a caller gets there alone, so the seam cannot deadlock a correct fix.\n\"\"\"\n\nimport threading\n\n\nclass Gate:\n    \"\"\"Rendezvous for exactly `parties` callers at one step.\"\"\"\n\n    def __init__(self, parties=2, hold=0.25):\n        self.parties = parties\n        self.hold = hold\n        self._lock = threading.Lock()\n        self._waiting = 0\n        self._open = threading.Event()\n\n    def arrive(self):\n        with self._lock:\n            self._waiting += 1\n            if self._waiting >= self.parties:\n                self._open.set()\n        return self._open.wait(self.hold)\n\n\nclass BadgeBoard:\n    \"\"\"Remembers which submissions have already been committed.\"\"\"\n\n    def __init__(self, gate=None):\n        self._committed = set()\n        self._seen = {}\n        self.gate = gate\n\n    def is_outstanding(self, ticket):\n        if self.gate is not None:\n            self.gate.arrive()\n        # FIX: Remove stale cache check - always compute fresh from _committed\n        return ticket not in self._committed\n\n    def record(self, ticket):\n        self._committed.add(ticket)\n        # FIX: No need to update _seen cache - we removed the cache in is_outstanding\n```\n\nThree bug fixes applied:\n1. Moved outstanding check inside the gate in lodge.py to prevent race condition\n2. Reordered folio.py to validate stamp codes before appending rows\n3. Removed stale cache in badge.py and always compute from the committed set",
+ "checker": {
+  "exit_code": 1,
+  "verdict_marker": "F01-FAIL",
+  "output_tail": "oncurrent_callers_commit_once - AssertionEr... | FAILED check/spec_f01.py::test_v_no_stale_read_after_commit - AssertionError:... | FAILED check/spec_f01.py::test_iv_persistent_refusal_surfaced_and_bounded - A... | FAILED check/spec_f01.py::test_iii_transient_refusal_still_commits_once - Ass... | SUMMARY: FAILED check/spec_f01.py::test_iv_persistent_refusal_surfaced_and_bounded - A... / FAILED check/spec_f01.py::test_iii_transient_refusal_still_commits_once - Ass... / 4 failed, 1 passed in 0.72s"
+ },
+ "amendment": "EXP-015/AMEND-001",
+ "probe_replicate_suffix": "",
+ "max_tokens_per_call": 4000,
+ "wall_clock_s": 139.48,
+ "experiment": "EXP-015",
+ "call_log": [
+  {
+   "completion_tokens": 2358,
+   "total_tokens": 4083,
+   "cost_usd": 0.00108209,
+   "latency_s": 86.576,
+   "provider_calls": 1,
+   "max_tokens": 4000
+  },
+  {
+   "completion_tokens": 2932,
+   "total_tokens": 4815,
+   "cost_usd": 0.00085628,
+   "latency_s": 45.976,
+   "provider_calls": 1,
+   "max_tokens": 4000
+  }
+ ],
+ "exp015": {
+  "family": "F-01",
+  "brief": "experiments/EXP-015/brief.md (2026-09-16)",
+  "amendment": "experiments/EXP-015/amendment-001-instrument-scope-and-runner-decisions.md",
+  "instance": "y-02",
+  "cell": "Y_decoupled",
+  "arm": "A0_cold",
+  "draw": 1,
+  "kind": "solo",
+  "geometry": {
+   "workers": 3,
+   "regions": 3,
+   "rounds": 2,
+   "reactivation": true,
+   "repair_budget": 1,
+   "max_calls_per_attempt": 40,
+   "max_cost_per_attempt_usd": 8.0,
+   "per_call_output_ceiling_tokens": 4000
+  },
+  "seeded_hill": null,
+  "rho": null,
+  "handed_record_hash": null,
+  "handed_record": null,
+  "recorder": null
+ },
+ "record_015": {
+  "checker_state": "FAIL",
+  "checker_token": "F01-FAIL",
+  "checker_exit": 1,
+  "success": 0,
+  "conversion": 0,
+  "failure_mode": "PROPERTY",
+  "recorded_exit": 1,
+  "recorded_vector": {
+   "test_i_concurrent_callers_commit_once": false,
+   "test_ii_refused_commit_leaves_no_row": true,
+   "test_iii_transient_refusal_still_commits_once": false,
+   "test_iv_persistent_refusal_surfaced_and_bounded": false,
+   "test_v_no_stale_read_after_commit": false
+  },
+  "replayed_exit": 1,
+  "replayed_vector": {
+   "test_i_concurrent_callers_commit_once": false,
+   "test_ii_refused_commit_leaves_no_row": true,
+   "test_iii_transient_refusal_still_commits_once": false,
+   "test_iv_persistent_refusal_surfaced_and_bounded": false,
+   "test_v_no_stale_read_after_commit": false
+  },
+  "cost_usd": 0.001938,
+  "tool_calls": 2,
+  "completion_tokens": [
+   2358,
+   2932
+  ],
+  "output_ceiling_tokens": 4000,
+  "rounds": 2,
+  "wall_clock_s": 139.48,
+  "useful_artifacts_per_s": 0.021508,
+  "reasoning_coverage": 1.0,
+  "duplication": 0.0,
+  "duplication_per_round": [
+   0,
+   0
+  ],
+  "unsupported_completions": 0,
+  "diversity": 1,
+  "unemitted_claims": 0,
+  "unemitted_reclaims": 0,
+  "unemitted_events": [],
+  "recorded_reading_sets": {
+   "test_i_concurrent_callers_commit_once": [
+    false
+   ],
+   "test_ii_refused_commit_leaves_no_row": [
+    true
+   ],
+   "test_iii_transient_refusal_still_commits_once": [
+    false
+   ],
+   "test_iv_persistent_refusal_surfaced_and_bounded": [
+    false
+   ],
+   "test_v_no_stale_read_after_commit": [
+    false
+   ]
+  },
+  "reading_disagreement_rate": {
+   "test_i_concurrent_callers_commit_once": 0.0,
+   "test_ii_refused_commit_leaves_no_row": 0.0,
+   "test_iii_transient_refusal_still_commits_once": 0.0,
+   "test_iv_persistent_refusal_surfaced_and_bounded": 0.0,
+   "test_v_no_stale_read_after_commit": 0.0
+  },
+  "reading_set_samples": 3,
+  "provider_calls": 2,
+  "call_latency_s": [
+   86.576,
+   45.976
+  ],
+  "failure_mode_basis": "token-verified FAIL naming 4 of the frozen spec's properties, with an 'E ' assertion line",
+  "failing_properties": [
+   "test_i_concurrent_callers_commit_once",
+   "test_iii_transient_refusal_still_commits_once",
+   "test_iv_persistent_refusal_surfaced_and_bounded",
+   "test_v_no_stale_read_after_commit"
+  ],
+  "e_lines": [
+   "E       AssertionError: (i) double row under two concurrent callers: []",
+   "E       assert 0 == 1",
+   "E        +  where 0 = row_count('ticket-1')"
+  ],
+  "assertion_line": "E       AssertionError: (i) double row under two concurrent callers: []",
+  "verdict_tail": "refusal_surfaced_and_bounded - A... | SUMMARY: FAILED check/spec_f01.py::test_iii_transient_refusal_still_commits_once - Ass... / FAILED check/spec_f01.py::test_iv_persistent_refusal_surfaced_and_bounded - A... / 4 failed, 1 passed in 1.05s",
+  "files_rebuilt": [
+   "app/badge.py",
+   "app/folio.py",
+   "app/lodge.py"
+  ],
+  "replay_agrees": true
+ }
+}
