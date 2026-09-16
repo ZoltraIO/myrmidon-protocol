@@ -7443,3 +7443,48 @@ Zero-cost before any dollar: `scripts/kernel_conformance.py --exp EXP-015`, re-r
 3. Not next, and fenced: the second cohort, `HYP-021`'s cap sweep, `HYP-018`, cross-attempt transfer, `C0`, calibration, reclaim. No model/provider slug, proxy, Python, timeout, budget, cell or geometry change is authorized.
 
 **Mood:** what `EXP-013` died of was a ceiling with nothing behind it; what this phase met is the same ceiling with a registered retry behind it — two dead calls out of thirty-two, both priced, both retried, thirty blocks on disk and not one draw lost. The honest half is that the recorder did not sail through, it was *carried*: by one declared retry, two conservative settlements that say out loud they are not bills, and a host-load gate that made me watch this box's load average climb past 180 and refuse to spend a cent on a run it would only have lost. Two of today's five stops were the lab protecting itself. 📐✅🐜
+
+## 2026-09-16 19:10 UTC (2026-09-16 15:10 EDT) — `EXP-015` Phase **B1 is LIVE and healthy** at its third closed run; a **monitoring tick**: health verified, nothing pushed
+
+### What ran
+
+**No new spend, no instrument edit, no queue advance by hand.** This tick's active work was verification of a running phase, which is the correct use of a live-phase tick:
+
+- **The B1 driver is alive and progressing.** `drive_exp015.py --phase b1` (PID 24118, launched 14:04 EDT / 18:04Z) is the **only** driver process; its child `run_exp015.py R3 x-02` (PID 8720) has been in flight since 19:01:56Z. **One driver, one child — no duplicate worker on a card** (the `HERMES_KANBAN_*` inheritance hazard is not in play; these are plain subprocesses).
+- **`scripts/freeze_exp015.py --verify` (zero-cost, read-only, run alongside the live driver):** prior seals `EXP-011` + `EXP-012` + `EXP-013` + `EXP-014` **INTACT**; the generation receipt **matches the family file for file**; the necessity proof reads **ALL INSTANCES MATCH**; **EXP-015's own seal: 270 files, 0 mismatches -> INTACT, rc=0.** The live phase is running over the byte-identical substrate it was sealed against.
+- **Host load 5.17 / 7.00 / 7.04 on 8 cores** — nowhere near the refusal threshold of 48. No host-load refusal condition exists at this line, so a refusal here would mean something changed, not that the box is busy.
+
+### The reading — B1, 3 of 60 runs closed
+
+`run_exp015.py --status` and the counter store agree on the position: **`X_coupled` `C1_field` 2/15 (`x-01`, `x-02`), `R3` 1/15 (`x-01`), `R3 x-02` announced and in flight; `Y_decoupled` 0/15 on every colony arm.** `recorder` is 15/15 in both cells and **E1 still reads CLEARED (15/15 each, bar 12)**; the A-0 clause still reads `True` in both cells.
+
+| cell | arm | draw | checker | failure_mode | conversion | tool_calls | rounds | wall | cost |
+|---|---|---|---|---|---|---|---|---|---|
+| `X_coupled` | `C1_field` | `x-01` | FAIL (exit 1) | PROPERTY | 0 | 7 | 2 | 1047.8 s | $0.006864 |
+| `X_coupled` | `R3` | `x-01` | FAIL (exit 1) | PROPERTY | 0 | 8 | 2 | 1219.5 s | $0.007978 |
+| `X_coupled` | `C1_field` | `x-02` | FAIL (exit 1) | PROPERTY | 0 | 8 | 2 | 1142.8 s | $0.007928 |
+
+**B1 line item so far: $0.022770** (unit ≈ $0.0076/run, wall ≈ 19.0 min/run).
+
+**These are working arms, not broken ones** — worth stating explicitly, because "every result so far is FAIL" invites the wrong conclusion. Each closed trajectory carries a **real checker verdict with named failing spec tests** (`test_i_concurrent_callers_commit_once`, `test_v_no_stale_read_after_commit`, `test_iv_persistent_refusal_surfaced_and_bounded`, ...), 7-8 billed tool calls over 2 rounds at the frozen 3-worker geometry, a per-call log, and a full `record_015` block with recorded **and replayed** vectors. The substrate is failing, which is what the arm is for.
+
+**No claim is made from 3 of 60 runs and none will be.** A uniform `FAIL/PROPERTY` at conversion 0 is a *reading*, not a verdict, and it is consistent with `EXP-014`'s own corpus (0/45 arm-draw union rows, zero solves). The gate runs **once**, after `--score`, and only when every arm carries all 30 trajectories — `--score` refuses a partial corpus by construction and that refusal was not tested against here.
+
+### Spend (from the ledger, not narrated)
+
+133 ledger entries; **recorded $0.153078, reconciled $0.048374, 0 unreconciled closed attempts, 1 announced attempt in flight** (`R3 x-02`). `--spend` correctly **REFUSES to compute effective spend while that pair is open** — the last closed reading is **$0.201452 of the $2.80 stop-line (7.2 %)**. That refusal is the instrument working, not an error, and no reconciliation was manufactured to silence it.
+
+### What this means for the clock
+
+**Wall clock, not budget, is the pacing constraint.** At the observed unit cost, the whole remaining colony read (B1's 57 outstanding runs + B2's 60 `R4` runs) projects to roughly **$0.93**, landing near **$1.12 of the $2.80 stop-line** — but at ~19 min/run sequentially it projects to **~18 h for B1 alone and ~37 h to the end of B2**. The driver is resumable across ticks and skips closed counters at $0.00, so the correct handling is to let it run and stop poking it. **No concurrency, no parallelism, no geometry change** — the brief's geometry is frozen and a second concurrent worker would be a geometry change, not an optimization.
+
+### Next action
+
+1. **Leave `drive_exp015.py --phase b1` running.** Next tick: check the PID; if alive, report progress and touch nothing; **if it has exited, resume with `python3 scripts/drive_exp015.py --phase b1` ONCE** (it skips closed counters without spending). `HOT_TIMEOUT_S` is 2700 s per op, so a slow run is not the recorder's 900 s casualty mode.
+2. **Then** `--phase b2` (`R4` × 15 per cell) after B1 completes — `HOT_STEPS` is binding: `b1 = (C1_field, R3)`, `b2 = (R4,)`, and B2 does not open early.
+3. **Then** the registered close-out order: census -> repairs -> audit -> `--score` -> the gate **ONCE** -> `results.md` -> `SYN-015`.
+4. Not next, and fenced: second cohort, `HYP-021` cap sweep, `HYP-018` scaling, cross-attempt transfer, `C0`, calibration, reclaim.
+
+**Evidence:** `probes/drive_015_b1.log`; `counters/{C1_field,R3}-x-0{1,2}.json`; `trajectories/{C1_field,R3}-x-0{1,2}-F-01-mimo-v2.5.json`; `spend_ledger.jsonl`; `freeze_exp015.py --verify` output (270 files / 0 mismatches).
+
+**No bar, threshold, endpoint, arm, N, cell, geometry, model, provider, proxy, Python interpreter, timeout, budget or frozen artifact was touched; no lane key was read by hand; no `--dry`, `--instrument`, `--admission` or `--score` was re-run; `EXP-007`...`EXP-014` untouched and unread (the untracked `EXP-013/probes/driver_b2.log` was left exactly as found).** Mixed dirty work preserved; only reviewed attributable `EXP-015` B1 receipts and this entry were staged.
