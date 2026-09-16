@@ -6937,3 +6937,58 @@ The first `--dry` of this tick ran under `myrmidon-protocol/.venv/bin/python` �
 Let the two draws land (both re-announce as attempt 2 — the same route `C1_field` d15 and `R3` d15 already took live). **If either dies in transport again the guard now skips it instead of aborting the phase**, and its counter stays `started`, so the draw remains `TO RUN` and a third pass is required before the corpus is complete — an incomplete corpus is a schema error to the gate, not a verdict. Then the registered tail, in the brief's order and no other: the read-only **N=3 flake census** over the *completed* store (the existing receipt is mid-B1, so it is re-run) → reconcile + **audit** → **`--score`** → the frozen gate **once** → `results.md` → **`SYN-014`**. Still fenced: `HYP-018` scaling, `HYP-021`'s cap sweep, cross-attempt transfer, `C0`, the calibration/predictor test, the reclaim round, `EXP-012` cohort 2.
 
 **Mood:** four ticks of proving a repair on copies, then ninety seconds to land it — and what made it safe was not the patch but the fact that the landed text could not be anything other than the text that was rehearsed, because it was imported, not remembered. The guard now lives in the driver that governs the retries, and it still only excuses what the ledger already priced. 🐜🔒📐
+
+---
+
+## 2026-09-16 02:05 UTC (2026-09-15 22:05 EDT) — `EXP-014` **Phase B2 COMPLETE** → the tail runs in the brief's order and the **frozen gate closes the experiment: `VERDICT: CLOSE` (exit 2), KILL tripped** — the record was finally delivered (14/15) and the content still did not integrate (0/9 in both record arms)
+
+### The corpus finished itself overnight
+
+The two settled casualties both re-ran as `attempt 2` and both landed records: `R4` draw 2 (1106.4 s, FAIL/PROPERTY, $0.009200) and `R4` draw 13 (1798.0 s, FAIL/PROPERTY, conversion 1, $0.008362). `--status` now reads **15 runs on each of `A0_cold`, `C1_field`, `R3`, `R4`, plus 15/15 recorder blocks**, spend **$0.661616 = 47.26 %** of the $1.40 stop-line, 4 transport casualties (each self-settled at its own crash site) and **0 unreconciled attempts**. The completed store is protected at **`134dd98`** (7 paths, the two new trajectories among them): a settled snapshot, not a mid-write one.
+
+### The tail, in the registered order and no other
+
+**1 — census (`$0.00`, read-only, 1093.2 s).** The registered N=3 flake census was re-run over the **completed** store: **60/60 records stable, every fresh replay a member of its recorded property set, 0 violations, 0 sampled-union-member and 0 baseline-passing-property exposures**, and **151 store files hashed before and after with none changed**. Its receipt is a new path (`probes/census_014_flake_complete.json`) so the mid-B1 *provisional* reading is preserved rather than overwritten — nothing in the lab reads a fixed census path, so the extra file costs nothing and keeps both readings legible. Its own limit is printed in the receipt and carried into the write-up: at N=3 a property flipping at q=0.25 is missed ~42 % of the time; *"stable in 3" is a reading, not an assurance.*
+
+**2 — the audit found a violation, and this time the instrument was wrong.** `scripts/audit_exp014_records.py` over the completed store returned **1 violation: `R4 d14: handed form 'R3' != 'R4'`**. Draw 14 is this experiment's single **`null_dose`** draw (both recorder calls `ceiling_bound` at 6000 tokens with no JSON object), and brief §3.3's **intention-to-treat fallback** hands the rung-3 block *itself* — the two assembled blocks are byte-identical (`sha256 092533cb…`, 364 chars, the same hash every other draw's rung-3 block carries). The **frozen gate already required exactly that** (`if dose == "null_dose" and rung4_block != rung3_block: problems.append(...)`); the companion instrument's expectation was hard-coded at B1 tick 5, before any completed `R4` record existed, and could not have fired before tonight. Repaired **dose-aware**, plus a **new cross-arm clause** mirroring the gate's own (on a `null_dose` draw the treatment's block must *be* the control's; on a parsed dose the two cannot be identical) and **two new self-test corruptions** so the repaired expectations are proven to FIRE rather than merely to stop firing. Self-test: **11 violations across six classes, live store byte-untouched**; the audit then reads **CLEAN — 0 violations, 0 voids** over 75 counters / 60 trajectories / 15 recorder blocks / 162 ledger rows (`probes/audit_014_2026-09-16_final.log`). A stale "`R4` has not run" note in the census print is now conditional on the store, so the next reader is not told the corpus is unfinished. Receipt: `probes/audit_repair_014_handed_form_null_dose.json`.
+
+**3 — `--score`** wrote `results.json` at the recording site (A-0 ADMITTED from the recorded vectors, cold baseline FAIL, spend carried).
+
+**4 — the gate, ONCE.** Disclosure first, because it matters: the gate binary was **invoked twice in this tick and exactly one invocation rendered a verdict**. The first, run in the foreground, was **killed by my own harness timeout at 420 s before it printed a single byte** — its log is 0 bytes and no block, verdict or exit code was ever produced or read. The completing invocation ran detached with unbuffered output. Nothing was changed between the two; the gate was not re-run looking for a friendlier answer.
+
+```
+SEAL CHECK: INTACT (J-01/attempt-3 match FREEZE.json)
+[PASS] A-0 dual admission · [PASS] E1 14/15 (bar 12) · [PASS] E2 9/9 = 1.000
+[FAIL] E3  p_union(R4) 0/9 vs p_union(R3) 0/9, one-sided p=1.0000
+[PASS] E3b clean conversion (as the gate computes it — see finding 1)
+[FAIL] E4  p_union(R4) 0/9 vs p_union(C1_field) 0/9
+[FAIL] H-4h recorder protocol (one violation: J-01#9 — see finding 2)
+[PASS] H-4a/b/c′/d/e′/f/g · LIVE REPLAY 60/60 matched · H-4c′ means 0.000
+KILL TRIPPED: the union bar is satisfied on R3 0/9 and R4 0/9 evaluable draws at N=15
+VERDICT: CLOSE        gate exit: 2
+```
+
+### What the result says
+
+**The instrument problem that closed EXP-013 is fixed, and the content answer is a real no.** Delivery went 3/8 (EXP-013) → **14/15 delivered-by-draw**, first-attempt 12/15, all-calls 14/18 = 0.778, with **4 of 18 calls still dying at the recorder's own 6 000-token ceiling** — a treatment that worked, disclosed as a treatment, not a diagnosis. On the 9 evaluable draws the treatment received its own parsed content **9/9 = 1.000**. And with the record actually in hand, **no arm satisfies the constraint-integration union on any draw**: `p_union` is 0/9 for `R4`, 0/9 for `R3`, 0/9 for the no-record field arm. The union is a **singleton on 8 of the 9** evaluable draws (so the endpoint is largely a single-property reading, named as such) and the one four-member union (draw 9) is not satisfied either. **Zero solutions anywhere (0/15 every arm).**
+
+The mechanism, re-derived independently (`scripts/readout_labels_014.py` → `probes/label_table_014.json`): targeting conversion **C1 3 · R3 4 · R4 3** of 15; clean conversion **0 · 0 · 1**; **whack-a-mole 3 · 4 · 2**; union satisfied **0 · 0 · 0** — and the mirror property `test_iv` falls from **14/15 in the cold baseline to 3/15 on every colony arm**. `R3` regresses `iv` and nothing else (11 draws). *The colony buys transient-retry correctness by spending persistent-refusal surfacing* — the EXP-013 corpus finding, replicated on a fresh substrate, **with the record delivered**. The rung-4 claim is now **tested and not supported at the union endpoint on this task**, not left hanging as "untested".
+
+### Two findings disclosed, neither repaired (both verdict-neutral)
+
+- **Finding 1 — the frozen gate's §5.4 clean-conversion clause is vacuous as built.** `_derived_clean(rec, baseline)` is called with `cold[tid][i]`, which is the cold **record** rather than its `recorded_vector`, so its `reg` set is always empty and `clean_conversion` degenerates to `target_conversion` (printed 3/4/3; re-derived 0/0/1). Verdict-neutral in both directions: E3b passes either way (need ≥ 1) and CLOSE is reached by the kill *before* E3b's consequence is read.
+- **Finding 2 — H-4h contradicts the brief's own dose definition.** It fires because draw 9's recorder named the violated property as the coupled one — a reply §3.3 defines as a legitimate `uncoupled` dose, and the runner recorded it as such. H-4 is blocking (parks, never promotes) and the kill precedes it.
+- Both are **frozen-gate facts discovered with results in hand**, so repairing them would be editing verdict maths after the fact — the one thing `LAB_RULES` §9 reserves for sign-off. Default on silence, recorded here: **pre-register the corrected clean-conversion clause (it can only weaken the reading, 3/15 → 1/15) and the reconciled dose rule in the next experiment's gate, before its runs.**
+
+### Manifest and kernel
+
+`conformance.json` gained **four live-receipt citations** — the kill's own live instance, the live `null_dose` fallback, the live UNEMITTED corpus (31 itemised claims across 22 runs) and a second live replay traversal (the census) — so states that were proven only by synthetic fixtures now carry evidence from the build that was scored. `scripts/kernel_conformance.py --exp EXP-014` re-reads **PROVEN — 15 proven / 0 not proven / 0 waived** (`probes/kernel_conformance_014_2026-09-16.json`).
+
+Write-ups: **`experiments/EXP-014/results.md`** (gate block, label table, union cardinality, E1/E2 interval tables, the UNEMITTED and failure-class censuses, every §3.1 disclosure restated) and **`research/synthesis/SYN-014-…-the-content-still-did-not-integrate.md`**.
+
+### Next
+
+**Do not run the second cohort** — brief §10.9 makes draws 16–30 conditional on the verdict warranting them, and a CLOSE does not. **Do not touch `EXP-013`; do not re-run or re-score `EXP-007`…`EXP-014`.** The live successor question is now the one the fence has been holding: **a fresh, mirrored-constraint task family** (not a fourth read of J-01) — the only route that can tell whether *substitution* is a property of this task or of the colony. `HYP-018` scaling, `HYP-021`'s cap sweep, cross-attempt transfer, `C0`, the calibration/predictor test and the reclaim round stay fenced behind it. Two items need a signature when Kail is next in: the vacuous clean-conversion clause and the H-4h/dose contradiction, both offered as pre-registration defaults.
+
+**Mood:** the experiment that existed to prove the lab could *hand the record over* ended up proving something better — that when it finally could, the record's content was not the thing that was ever going to move the endpoint. The gate did not reward the fix and did not punish it; it closed the question, which is what a gate is for. 🐜📦🔒
+

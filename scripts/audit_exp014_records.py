@@ -359,6 +359,17 @@ def check_records(counters, trajs, ledger):
         # the handed-record form per arm, and the sentinel
         hr = ex.get("handed_record")
         expect = {"R3": "R3", "R4": "R4"}.get(arm)
+        r_dose = (ex.get("recorder") or {}).get("dose") \
+            if isinstance(ex.get("recorder"), dict) else None
+        if arm == "R4" and r_dose == "null_dose":
+            # brief section 3.3: when the recorder emitted nothing on either attempt, the
+            # INTENTION-TO-TREAT fallback hands the RUNG-3 BLOCK ITSELF to the treatment arm, so
+            # 'R3' is the correct form on that draw. The gate already makes this case a schema
+            # check (rung4_block == rung3_block); this expectation was hard-coded and called the
+            # registered fallback a coupling violation the first time a null_dose draw existed in
+            # the store (draw 14, 2026-09-15 23:13 EDT; first audit after it, 2026-09-15 21:36
+            # EDT-equivalent tick). Dose-aware, never relaxed on a parsed dose.
+            expect = "R3"
         if arm == COLD_ARM:
             if hr is not None:
                 problem(f"{arm} d{draw}: the cold source carries a handed_record")
@@ -413,6 +424,31 @@ def check_draw_coupling(trajs):
             problem(f"draw {draw}: the cold-source extraction (rho) differs across the colony arms "
                     f"— the record is not the only difference between them: "
                     + ", ".join(f"{k}={v[:16]}" for k, v in rhos.items()))
+        # the handed BLOCK across the two record arms (brief 3.3 + 3.1 I-3): the ITT fallback is
+        # load-bearing, so on a null_dose draw the treatment must be handed the control's OWN block,
+        # and on a parsed dose the two blocks CANNOT be identical because rung 4 is the rung-3 block
+        # plus exactly the two coupling lines. This is the gate's own clause (rho's null_dose check
+        # and H-4g), mirrored here so the companion instrument can see a mislabelled hand-over.
+        hand, doses = {}, {}
+        for arm in ("R3", "R4"):
+            ex = arms.get(arm)
+            if ex is None:
+                continue
+            hr = ex.get("handed_record")
+            if isinstance(hr, dict):
+                hand[arm] = hr.get("hash")
+            doses[arm] = (ex.get("recorder") or {}).get("dose") \
+                if isinstance(ex.get("recorder"), dict) else None
+        if hand.get("R3") and hand.get("R4"):
+            if doses.get("R4") == "null_dose":
+                if hand["R4"] != hand["R3"]:
+                    problem(f"draw {draw}: dose is null_dose but the treatment's handed block "
+                            f"{hand['R4']} is not the control's own block {hand['R3']} — the "
+                            f"registered ITT fallback hands the rung-3 block itself (brief 3.3)")
+            elif hand["R4"] == hand["R3"]:
+                problem(f"draw {draw}: the treatment's handed block equals the control's although "
+                        f"the dose is {doses.get('R4')!r} — a parsed dose adds the two coupling "
+                        f"lines, so the two blocks cannot be identical (brief 3.1 I-3)")
 
 
 # ------------------------------------------------------ 6-8: the recorder store + closure ---
@@ -750,8 +786,14 @@ def audit(counters, trajs, recorder, ledger, verbose=True, pin_runner=True):
           + f"   (empty union — N/A, never a pass: {empty})"
           + ("   EVERY non-empty union is a SINGLETON — a single-property reading, not constraint "
              "integration (H-4u, Law 3)" if card and set(card) == {1} else ""))
-    print(f"    NOTE: `R4` has not run (Phase B2), so a union can only GROW when the treatment's "
-          f"artifact joins it; this reading is provisional by construction.")
+    r4_done = len(set(by_arm.get("R4", [])))
+    if r4_done >= DRAWS_PRIMARY:
+        print(f"    NOTE: the corpus is COMPLETE — all {r4_done} draws carry the treatment arm (`R4`), "
+              f"so this reading is final for the primary cohort rather than provisional. It is still "
+              f"NON-AUTHORITATIVE: the gate's own union endpoint is the endpoint of record.")
+    else:
+        print(f"    NOTE: `R4` has run on {r4_done}/{DRAWS_PRIMARY} draws, so a union can only GROW "
+              f"when the treatment's artifact joins it; this reading is provisional by construction.")
     for a in HOT_ARMS:
         if by_arm.get(a):
             print(f"    p_union[{a}] = {sat[a]}/{gate_eval}  (over the GATE's denominator)"
@@ -908,6 +950,31 @@ def selftest():
         if not dropped:
             notes.append("no recorder_finished line found to drop")
 
+        # (f) the ITT fallback mislabelled: a null_dose draw's treatment arm claiming form 'R4'
+        fallback = None
+        for p in traj_paths:
+            j = json.load(open(p))
+            if j.get("arm") != "R4":
+                continue
+            ex = j.get("exp014") or {}
+            rec_ = ex.get("recorder") if isinstance(ex.get("recorder"), dict) else {}
+            if (rec_ or {}).get("dose") == "null_dose" and isinstance(ex.get("handed_record"), dict):
+                ex["handed_record"]["form"] = "R4"
+                j["exp014"] = ex
+                json.dump(j, open(p, "w"), indent=1)
+                fallback = p
+                break
+        if fallback is None:
+            notes.append("no null_dose treatment record found to relabel")
+        else:
+            # (g) the same draw's handed hash pushed off the control's own block — the cross-arm
+            # clause that catches a hand-over mislabelled in the other direction
+            j = json.load(open(fallback))
+            bogus = "sha256:" + "0" * 64
+            j["exp014"]["handed_record"]["hash"] = bogus
+            j["exp014"]["handed_record_hash"] = bogus
+            json.dump(j, open(fallback, "w"), indent=1)
+
         global PROBLEMS, VOIDS
         PROBLEMS, VOIDS = [], []
         c_, t_, r_, l_ = collect(tmp)
@@ -919,6 +986,8 @@ def selftest():
             "recorder_policy": sum(1 for p in PROBLEMS if "(I-1)" in p),
             "closure": sum(1 for p in PROBLEMS if "neither finished nor reconciled" in p),
             "counter_ledger": sum(1 for p in PROBLEMS if "ledger cost" in p),
+            "handed_form": sum(1 for p in PROBLEMS if "handed form" in p),
+            "itt_fallback": sum(1 for p in PROBLEMS if "ITT fallback" in p),
         }
         sample = list(PROBLEMS)
 
@@ -948,7 +1017,8 @@ def selftest():
         print(f"    (the live store gained {len(added)} file(s) while the self-test ran — that is "
               f"the driver's own work, not this instrument's: {added[:3]})")
     ok = (fired["violations"] >= 4 and fired["h4e"] >= 1 and fired["recorder_policy"] >= 1
-          and fired["closure"] >= 1 and fired["counter_ledger"] >= 1 and not notes)
+          and fired["closure"] >= 1 and fired["counter_ledger"] >= 1
+          and fired["handed_form"] >= 1 and fired["itt_fallback"] >= 1 and not notes)
     if not ok:
         notes.append("the detector did not fire on every corrupted class")
     print("SELFTEST: " + ("OK — every corrupted class is caught on the copy, no pre-existing live "
