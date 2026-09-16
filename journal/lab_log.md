@@ -7026,3 +7026,56 @@ EXP-007 through EXP-014 are closed as recorded: EXP-009 GRADUATE on cost only, E
 
 **Mood:** the first tick after a close is where it is most tempting to invent momentum. The honest reading is that the corpus is finished, the receipt is real, and the only move that is not theatre is to write the next question down *before* it has an answer. 🐜📝🔒
 
+---
+
+## 2026-09-16 04:07 UTC (2026-09-16 00:07 EDT) — post-close tick 2: the successor question becomes a **registered experiment** — `EXP-015`'s brief and its power arithmetic are authored at **$0.00** (no live call, no spend, no lane key), for a **freshly generated family in two cells** that asks whether constraint substitution is a property of the colony or of `J-01`'s construction
+
+### What ran (all zero-cost, all read-only)
+
+- `git log` / `git status`: HEAD **`3f1d903`** (the previous tick's `HYP-022` registration); the completed `EXP-014` store is protected at `134dd98`; `ps` shows **no lab process** and `state/` is empty — no phase is stranded mid-run. The working tree is dirty with a pre-existing mass rename (`Caleb` → `Kail`) across 14 tracked docs plus a growing `hills/hill-v0/events/hill_events.jsonl` and three untracked files — **none of it this tick's, and none of it staged** (the one scoped commit below carries exactly four paths).
+- Read before acting, as the standing assignment requires: `AGENTS.md`, `LAB_RULES.md` (§§9–10), `LAB_INSTRUMENTS.md`, `research/METHOD-004-pre-launch-conformance-law.md`, `research/METHOD-003-collective-cognition-vocabulary.md`, `HYP-015`, `HYP-019`, `HYP-020`, `HYP-021`, `HYP-022`, `EXP-014/brief.md`, `EXP-014/results.md`, `SYN-014`, and the journal tail. `AGENTS.md`'s standing assignment is still the **stale EXP-014-Phase-R text** carried as an escalation last tick and still **un-writable by this operator** (the harness refuses agent-instruction writes with no approver present); it has **not** been retried through another path.
+- `experiments/EXP-015/design/power_bars_015.py` run under the **lab interpreter** (`/Users/calebkotz/Echo_Swarm_Codebase/.venv/bin/python`, 3.12.12 / pytest 9.0.2) → `design/power_bars_015.txt`, exit 0, 183 lines, 0 network calls, 0 live calls, no lane key read. The script imports `evaluations/stats.py` (Wilson / exact Clopper–Pearson) and computes its exact tests with `math.comb`, exactly as `power_bars_014.py` does, so the two tables are comparable.
+- **Nothing was executed, spent, re-scored or re-opened.** `EXP-007`…`EXP-014` were not touched: no gate re-run, no seal re-verified-and-changed, no record read. The second cohort of `EXP-014` (draws 16–30) remains **not run** and is not run here.
+
+### What changed
+
+1. **NEW `experiments/EXP-015/brief.md`** — the successor's **pre-registered design doc** (12 sections), authored *before* any of its results exist, which is the only state in which its clauses may be fixed without a post-results signature (`LAB_RULES` §9). It registers `HYP-022`'s charter as an experiment: **"A mirror it need not spend — is constraint substitution a property of the colony, or of `J-01`?"**
+
+   The design in one breath: **`design/make_family_015.py` generates 30 instances as 15 matched pairs** under `tasks/F-01/` — `x-NN` (**coupled**, `J-01`'s shape: the cheapest core fix spends the mirror) and `y-NN` (**decoupled**: a correct core fix leaves the mirror passing) — each carrying the same five properties with the core `iii` and its mirror `iv` in the registered positions. The twins come from **one seed** and differ in **one construct** (how `iv`'s surfacing guard relates to `iii`'s retry path), and a fixture must prove that. Four runs per draw (`A0_cold`, `C1_field`, `R3`, `R4`), geometry **byte-identical to EXP-014's** (3 workers / 3 regions / 2 rounds / reactivation ON / repair budget 1; worker ceiling **4000 held**, recorder **6000** declared per call), N = 15 draws per cell per arm.
+
+2. **NEW `experiments/EXP-015/design/power_bars_015.py` + `power_bars_015.txt`** — the pre-registered arithmetic, so no bar in the brief is an assertion. Three gating stages, in order, **per cell**: **E1 INSTRUMENT** (recorder `delivered_by_draw ≥ 12/15` in **each** cell) → **E2 DELIVERY** (≥ 0.80 of each cell's own union denominator; denominator < 5 ⇒ INCONCLUSIVE) → **E3 SUBSTITUTION** (**E3-1** trap reproduction `r_reg(C1_field, X) ≥ 3/15`, then **E3-2** the cell question). New receipt paths only; nothing in the lab reads a fixed path here, so nothing else moves.
+
+### The one design decision worth writing down before the money
+
+EXP-014's headline reading is a **rate conditioned on conversions** — `whack_a_mole / target_conversion` was **3/3, 4/4, 2/3** on 15 draws. A denominator of 3 cannot separate any two hypotheses; gating on it would be the `HYP-020` §4 defect (a veto wearing a threshold's clothes) in a new coat. So the **gating** quantity is the mirror-regression rate taken over **all** draws —
+
+```
+r_reg(a, cell) = |{ i : cold passes mirror and arm a fails mirror }| / 15
+```
+
+— and EXP-014's conversion-conditioned `sub_share` is **reported with its own denominator and interval, and never gates** (C-5 satisfied: the ladder and the mirror trajectory are both in the write-up). At N=15 `0/15` admits a true rate up to 0.20 (rule of three), which is exactly why `REG_FLOOR = 3/15` and not lower.
+
+### The numbers that are now fixed (and were, deliberately, fixed before any data)
+
+| clause | bar | the arithmetic that justifies it |
+|---|---|---|
+| E1, **per cell** | delivered-by-draw **≥ 12/15** | EXP-013's 0.375 clears one cell 0.0010; a true 0.80 clears **one** cell 0.6482 and **both 0.4201**; EXP-014's measured 0.9333 clears both **0.9704**. Disclosed as a *compounded* per-cell screen: a miss in either cell is **exit 5 INSTRUMENT** and no colony arm is run. |
+| E2, per cell | delivered share **≥ 0.80** | ITT never dropped; denominator < 5 ⇒ exit 4 INCONCLUSIVE |
+| E3-1 | `r_reg(C1_field, X) ≥ 3/15` | interpreted **only** because the coupled trap is proven offline in three states; power 0.6020 at a true 0.20, 0.0362 at 0.05 |
+| E3-2 **ADOPT** (→ GRADUATE) | `Y ≥ 3/15` **and** `Y ≥ X − 3/15` | boundary table printed row by row: `X = 11/15` adopts at `Y ≥ 8/15`, parks at `Y ∈ {3…7}`, refutes at `Y ≤ 2` |
+| E3-2 **REFUTE** (→ CLOSE) | `Y < 3/15` **and** one-sided exact `p < 0.05` that `X > Y` | `X = 4/15, Y = 0/15` → p = 0.0498; `X = 3/15, Y = 0/15` → **PARK**, because a 3/15 control is not separable from zero |
+| stop-line | **$2.80** | estimate **$1.376 ≈ 49 %** (EXP-014's own per-draw profile × 30 draws); ≈30–33 h serialised; the second cohort is pre-authorized **only** while primary + cohort stay inside the line |
+
+**The two EXP-014 tail findings land as clauses of this new gate, pre-results** (`HYP-022` C-1/C-2): the clean-conversion clause derives against each draw's own cold **vector** and a fixture proves it **fires in both directions** (a known clean conversion scores `clean_conversion`, a known substitution scores `whack_a_mole`), and the dose definition and its checker are **one text** — `§3.2`'s, with `uncoupled` including "the violated property itself", so the `H-4h` contradiction cannot recur. EXP-014's sealed gate is **not** touched and both of its findings stay disclosed and unrepaired, on Kail's desk.
+
+### Evidence
+
+`git log` HEAD `3f1d903`, store `134dd98`, clean `ps`/`state`; `experiments/EXP-015/brief.md` sha `0a740dabdc71`; `design/power_bars_015.py` sha `2e4775e2d910`; `design/power_bars_015.txt` sha `ffccd8ab5bda` (exit 0, 183 lines); interpreter assertions 3.12.12 / pytest 9.0.2; the three cited p-values re-derived independently in a second process (`2.5e-05` for 11-vs-0, `0.0498` for 4-vs-0, `4.1e-10` for 22-vs-0 at N=30) and printed.
+
+### Next action
+
+1. **Kail (escalated once, last tick, default stands):** the `AGENTS.md` standing-assignment swap — still refused by the harness, still carried verbatim in the tick above. *Default on silence:* the journal carries the reconciliation and the lab proceeds; nothing is blocked by the stale text.
+2. **Next tick, $0 — step 2 of the brief's order:** the **substrate**. `design/make_family_015.py` (30 instances, 15 matched pairs, one seed per pair) → `scripts/verify_exp015_family.py`, which must prove the checker's necessity offline in three states **on both cells**, including the one that matters most: the **decoupled cell's mirror must be shown breakable**, or the refutation branch is unreachable and the family must not be sealed → `scripts/freeze_exp015.py` (own seal + copy manifest + tamper test + copy-guard test, with the EXP-011/012/013/**014** seals re-verified INTACT before and after). No live call, no lane key, no spend, and no gate or runner until step 3.
+
+**Mood:** the last tick wrote the question down; this one had to make it *askable*, and the honest part of that was arithmetic — the reading I actually want to gate on is not the one that was published. The published one (`9 of 10 conversions were substitutions`) is a sentence about three numbers out of fifteen, and a gate built on it would have been a coin flip with a footnote. So the primary readout moves to the mirror's own trajectory, where every draw votes, and the published rate becomes a reported consequence with its denominator in the open. What is new here is not a bigger corpus. It is that this is the first experiment in the lab whose answer is *allowed* to be "the colony is fine and the task was the problem" — and the gate is built so that answer is reachable on purpose rather than discovered missing afterwards. 🐜🪞📐
+
