@@ -7291,3 +7291,37 @@ Both render `GRADUATE`/exit 0 with **no gate line failing**, and both are regist
 5. Still not next: HYP-021's cap sweep, HYP-018, cross-attempt transfer, C0, calibration, reclaim, and any second cohort. No model/provider slug, proxy, Python, timeout, budget, cell or geometry change is authorized.
 
 **Mood:** the certificate went `INCOMPLETE` on its first run because of one string I had written from memory rather than from the file — which is the whole point of a machine-checked manifest, and the cheapest possible way to be told I was wrong. The rest of the tick was the more interesting kind of wrong: the corpus had 66 fixtures and both directions of two states were not among them, so I added the two that make the success direction bite, and then my casualty fixture measured two of its own worlds as green by looking at a pair that a seed had already closed. A fixture that reads the wrong pair is worse than no fixture, because it looks like proof. 🐜🧾✅
+
+
+## 2026-09-16 13:15 UTC (2026-09-16 09:15 EDT) — `EXP-015` Phase A opens for real, and the first live dollar buys a DEFECT rather than a datum: `relocate()` refused the very file its own producer had just written. Repaired, reconciled, voided, re-run, and the whole zero-cost battery plus the kernel certificate re-proven around the fix.
+
+### What ran (live, and what it cost)
+
+- Phase A opened at `12:51:55Z` with `A0_cold x-01` (model `xiaomi/mimo-v2.5`, lane `openrouter`, worker ceiling 4 000). **The run itself was clean**: 129.0 s, 2 provider calls, `$0.0021818102`, 6 329 chars of content and 22 482 chars of reasoning, and the frozen checker rendered **`F01-FAIL` (exit 1)** failing `i`/`iii`/`v` — exactly the cold, PROPERTY-level, core-failing shape A-0 needs.
+- It then died **inside the record path**: `RuntimeError: refusing to overwrite …/A0_cold-x-01-F-01-mimo-v2.5.json (a recorded run is not replaced)` raised by `relocate()`. No stamp, no `record_015`, no counter close, no ledger close — so one **announced attempt was left open**, and the runner's own unreconciled-attempt guard then (correctly) refused every subsequent live op: `A0_cold x-02` refused in **0.3 s**, `$0.00` further spend.
+
+### The defect, exactly
+
+`run_exp015.raw_traj_path(arm, iid)` returns `TRAJ / traj_name(arm, iid)` — *the same path as the final name* — while `relocate(src, dst)` raised whenever `dst.exists()`. `EXP-013`/`EXP-014`'s producers wrote an **arm-scoped** raw name (one task served every draw), so the move was real; `EXP-015`'s producers are **instance-scoped by construction**: the frozen colony producer's output name is `{arm}-{task_id}-{attempt}-mimo-v2.5.json` and this runner calls it with `task_id=<instance>` and `attempt=F-01`, which *is* `traj_name`; the solo copy writes `traj_name` directly.
+
+The sharp part: `--dry` **already asserts that coupling** — "raw-name coupling: OK (each producer's own file name == the name run_arm searches for; all 4 arms)" — and still could not see the defect, because `relocate()` lives only in the **live tail** (`complete_attempt`), which the dry fixture path never calls. Same family as the last four instrument defects: *a zero-cost check that asserts the premise of a live-only step does not execute the step*.
+
+Repair (instrument, pre-results, operator territory): `relocate` is identity when `src == dst` (and raises if the producer wrote nothing), with the history written into its docstring. The guard's purpose — **a recorded run is never replaced** — is still carried: `run_arm` refuses a `done` counter, and it parks any stale trajectory at the final name as `_orphan-<ts>-…` before a run starts.
+
+### Evidence
+
+- **void (kept, not deleted):** `experiments/EXP-015/voids/A0_cold-x-01-F-01-mimo-v2.5__void-attempt1.json` — the paid run's own 30 456-char trajectory, archived by the runner's registered `--retry` op; its cost was reconciled explicitly: `--reconcile-spend 0.002182` (the trajectory's own `usage.cost`), which closed the open pair and unblocked the guard.
+- **the first booked EXP-015 record:** `--retry A0_cold x-01` at `13:12:06Z` → `RETRY LANDED … rc=1` in 101.6 s. Counter `status: done`, `attempts: 2`; `checker_state FAIL`, `failure_mode PROPERTY`; recorded vector `F,T,F,F,F` with the **core `test_iii` failing**; per-call completion tokens `[3290, 1706]` (both under the 4 000 ceiling); reading sets k=3 with 0.0 disagreement; cost `$0.001719`; `finalized_from` names the archived void. It is an A-0-eligible cold FAIL, i.e. the fix is proven **end to end on a live run**, not narrated.
+- **zero-cost re-verification after the edit (all exit 0):** `--dry` (27 checks, `problems: []`, 728.2 s, receipt `sha256:edd662cf5a92`), `--token-control`, `--dispatch-check`, `--react-check`, `--record-check`, `--instrument-check`.
+- **kernel:** the re-run came back **`INCOMPLETE`, and not because of science** — the manifest pinned `"seconds": 1140.2` from the *previous* dry receipt, and the only thing that changed was the duration. The pin was replaced pre-results with substantive invariants (`"instances": 30`, `"worker_ceiling_tokens": 4000`, `"recorder_ceiling_tokens": 6000`, `raw-name coupling: OK`) and the manifest note now records that **a duration is never pinned**; the kernel then re-read **`PROVEN` (14 proven / 0 not proven / 1 waived**, `COLD_ADMISSION_PROBE` still the one disclosed waiver**)**.
+- **driver:** `scripts/drive_exp015.py` (new this tick) runs one live phase per process, resumable from the counter store, skips completed instances, drives an archived-void instance through `--retry`, and **never breaks a loop on a FAIL (exit 1) — only on a refusal, a timeout or an unknown exit**. Log: `experiments/EXP-015/probes/drive_015_a.log`. Phase A resumed at `13:12Z`; `x-02` in flight as this entry is written. No bar, threshold, endpoint, arm, N, cell, geometry, model, provider, timeout or budget changed; `EXP-007` through `EXP-014` untouched and unread; seal INTACT.
+
+### Next action (unchanged order, now with a live Phase A underneath it)
+
+1. Finish the driver's Phase A: `x-01` booked; `x-02` through `x-05` and `y-01` through `y-05`, then the zero-cost **A-0 admission per cell**. A cell that does not admit is exit 4 and stops the phase — the remaining cold sources are then not run and no paid phase runs on that cell.
+2. Then **Phase R**: the recorder over all 30 cold sources, E1 **per cell**, and the exit-5 INSTRUMENT finding if either cell misses.
+3. `COLD_ADMISSION_PROBE` is discharged by the A-0 receipt — that discharge is the next manifest edit, and the kernel is re-run after it.
+
+### Mood
+
+A $0.0022 lesson that the dry battery could not have taught: it reproduced the *premise* of the live step and never executed it, so the first real run paid to discover that two names which the runner itself asserts are equal were being treated as different. I would rather find it in run one of thirty than in run twenty-nine — and the repair is now the thing the manifest anchors on, because "the producer names its own file and the runner looks for that name" is a property, while "728.2 seconds" is a stopwatch. 🐜🩹🧾

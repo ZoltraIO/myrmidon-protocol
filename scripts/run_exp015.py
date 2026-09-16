@@ -1845,8 +1845,27 @@ def derive_record_015(traj_path_, task_src, call_log=None, write_into=None):
 # ------------------------------------------------------------- the run tail ---
 
 def relocate(src, dst):
-    """Move a producer's trajectory to the instance-scoped name (never overwriting)."""
+    """Move a producer's trajectory to the instance-scoped name (never overwriting).
+
+    EXP-015's producers are ALREADY instance-scoped, so for every arm `src == dst` and there is
+    nothing to move: the frozen colony producer's output name is
+    `{arm}-{task_id}-{attempt}-mimo-v2.5.json` and this runner calls it with `task_id = <instance>`
+    and `attempt = F-01`, which IS `traj_name`; the solo copy writes `traj_name` directly. The
+    arm-scoped raw name that `EXP-013`/`EXP-014` relocated (one task served every draw) does not
+    exist here.
+
+    The first live run of Phase A (`A0_cold x-01`, 2026-09-16T12:51:55Z) died HERE: `dst.exists()`
+    was true because the file the producer had just written WAS `dst`, so a paid run that had
+    already rendered `F01-FAIL` was left unrecorded and had to be voided and re-rolled. Identity is
+    the truthful reading, and the guard's own purpose — a recorded run is never replaced — is still
+    carried: `run_arm` refuses to re-run a `done` counter, and it parks any stale trajectory at the
+    final name as `_orphan-<ts>-…` before a run starts.
+    """
     src, dst = Path(src), Path(dst)
+    if src == dst:
+        if not dst.exists():
+            raise RuntimeError(f"{dst} does not exist — the producer wrote nothing at its own name")
+        return dst
     if dst.exists():
         raise RuntimeError(f"refusing to overwrite {dst} (a recorded run is not replaced)")
     src.replace(dst)

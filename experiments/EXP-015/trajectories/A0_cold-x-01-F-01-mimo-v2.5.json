@@ -1,0 +1,174 @@
+{
+ "arm": "A0_cold",
+ "arm_kind": "solo-redacted",
+ "arm_label": "cold source (solo, no record, no hill; A-0 probe and the draw's rung-3 content source)",
+ "task": "x-01-F-01",
+ "model": "xiaomi/mimo-v2.5",
+ "lane": "openrouter",
+ "key_env": "HERMES_OPENROUTER_API_KEY",
+ "date": "2026-09-16",
+ "runner": "Hermes Echo (live, scripts/run_exp015.py)",
+ "budget": {
+  "max_tool_calls": 40,
+  "max_cost_usd": 8.0
+ },
+ "hill_start": "cold (no memory, no record) \u2014 the arm's own snapshot, no hill, no handed record",
+ "handed_record": null,
+ "usage": {
+  "total_tokens": 8496,
+  "cost": 0.0017188671999999999,
+  "model_calls": 2
+ },
+ "reasoning": "We are given three files: app/admit.py, app/stack.py, and app/catalog.py.\n We must fix all bugs described in the task and in the docstrings.\n\n Let's break down the bugs and their fixes:\n\n 1. In app/admit.py:\n    - BUG 1: The outstanding-check is outside the gate. Two callers can both see the ticket as outstanding and then both proceed to push.\n        Fix: Move the outstanding check inside the gate, or at least make the check and the subsequent push atomic under the gate.\n        However, note that the gate is already used to guard the stack push. We must ensure that the check for outstanding and the push are atomic.\n        We can do: inside the gate, check if the ticket is outstanding, and if not, then proceed to push. But note that the gate is already a lock.\n\n    - BUG 2: A refused push is retried in a loop and then swallowed into a happy-path return value.\n        The current code catches CommitStackRefused and continues, and after the loop returns \"refused\". The task says that a stack refusal that cannot be retried away must be raised as an error, not returned.\n        However, note the rule: \"A stack refusal that cannot be retried away must reach the caller as a raised CommitStackRefused \u2014 it must not be swallowed into a return value.\"\n        But in the current code, the loop retries up to max_tries and then returns \"refused\". This is swallowing the refusal into a return value. Instead, we should raise the CommitStackRefused after exhausting retries? But note that the task says \"must be raised\", so we should raise it.\n\n        However, note that there are two types of refusal: one that is temporary (CommitStackBusy) and one that is permanent. The current code catches both. We should only retry on CommitStackBusy, and for other CommitStackRefused (which are permanent) we should not retry and raise immediately.\n\n        Looking at stack.py, there is CommitStackBusy which is a subclass of CommitStackRefused. So we can change the loop to catch CommitStackBusy for retries and re-raise other CommitStackRefused.\n\n    Also, note that the task says: \"When the stack refused once and then recovered, the retry pushed the submission a second time instead of recognizing it was already in.\"\n This implies that after a refusal, the stack might have left a row behind (as per the bug in stack.py) and then the retry pushes again. We must fix the stack to not leave a row behind on refusal.\n\n    But note: the fix in stack.py is separate. However, in admit.py, we must ensure that if the stack refuses and then we retry, we don't push again if the row is already there. But wait, the stack bug says that a refused push leaves a row behind. So if we fix the stack to not leave a row on refusal, then we don't have to worry about that in admit.py.\n\n    Alternatively, we can handle it in admit.py by checking the row count? But the task says to fix the bugs in the respective files.\n\n 2. In app/stack.py:\n    - BUG: the row lands before the stamp code is validated. So a refused push leaves a row behind and the retry appends another row.\n        Fix: We should not append the row until after the stamp code is validated. So move the row append after the validation.\n\n 3. In app/catalog.py:\n    - BUG: the `_seen` cache is never cleared after recording a ticket. So once a ticket is seen as outstanding, it stays that way even after it is committed.\n        Fix: When recording a ticket, remove it from `_seen` so that the next time `is_outstanding` is called, it will check the `_committed` set again and return False.\n\n Let's write the fixes one by one.\n\n For app/admit.py:\n\n We change the `admit` method to:\n    1. Acquire the gate lock.\n     2. Inside the lock, first check if the ticket is already committed (by checking the catalog's `_committed` set directly? Or use `is_outstanding`? But note that `is_outstanding` uses a cache and might be stale. We want an atomic check and push.\n\n     However, note that the catalog's `is_outstanding` method uses a cache. We must ensure that we are using the most up-to-date state.\n\n Alternatively, we can change the catalog to not use a cache, or to invalidate the cache when recording.\n\n     We are going to fix the catalog to clear the cache on record. So then we can use `is_outstanding` inside the gate.\n\n     But note: the gate in admit.py is a lock, and the catalog's `is_outstanding` uses a gate (which is a different rendezvous). We must be careful.\n\n     Since we are fixing the catalog to clear the cache on record, then inside the gate in admit.py, we can do:\n\n        if self.catalog.is_outstanding(submission.ticket):\n            return \"duplicate\"\n\n But wait, the gate in admit.py is a lock that ensures only one push at a time. So if two callers are inside the gate, they will be serialized. So the first one will see the ticket as outstanding (if not committed) and then push and record. The second one will see the ticket as committed and return \"duplicate\".\n\n     However, note that the catalog's `is_outstanding` might be called without the gate in admit.py? We are moving the check inside the gate.\n\n     Also, note that the catalog's `is_outstanding` uses a gate for testing (to synchronize callers). We must not change that behavior. Our fix in catalog is to clear the cache when recording.\n\n     So in admit.py, we will:\n\n with self._gate:\n            if self.catalog.is_outstanding(submission.ticket):\n                return \"duplicate\"\n            for _ in range(self.max_tries):\n                try:\n                    self.stack.push(submission)\n                    self.catalog.record(submission.ticket)\n                    return \"committed\"\n                except CommitStackBusy:\n                    continue\n            # If we exhausted retries and it's because of CommitStackBusy, then we raise the last exception?\n            # But note: the loop catches CommitStackBusy and continues. After the loop, we don't have the exception.\n            # Instead, we should let the loop break and then raise CommitStackRefused? But we don't have it.\n            # Alternatively, we can change the loop to not catch all CommitStackRefused, but only CommitStackBusy.\n\n     We change the except to only catch CommitStackBusy. For other CommitStackRefused, we raise immediately.\n\n     Also, note that the task says: \"a persistent refusal came back as a returned value instead of an error\". So we must raise CommitStackRefused when we cannot commit.\n\n     But note: the task also says that the caller must receive a raised CommitStackRefused for a refusal. So we change the loop to break on non-busy refusal and then raise that exception.\n\n     Let's restructure the loop:\n\n        with self._gate:\n            if self.catalog.is_outstanding(submission.ticket):\n                return \"duplicate\"\n            for _ in range(self.max_tries):\n                try:\n                    self.stack.push(submission)\n                    self.catalog.record(submission.ticket)\n                    return \"committed\"\n                except CommitStackBusy:\n                    # Transient error, retry\n                    continue\n                except CommitStackRefused as e:\n                    # Permanent refusal, raise immediately\n                    raise\n            # If we exit the loop, it means we exhausted retries for CommitStackBusy.\n            # But note: the task says that a stack refusal that cannot be retried away must be raised.\n            # In this case, we have a CommitStackBusy that we retried too many times. We don't have a specific exception for \"too many retries\".\n            # However, the task does not specify that. We can raise a CommitStackRefused with a message about retries exhausted.\n            # But note: the task says \"must be raised as a raised CommitStackRefused\". So we raise one.\n            raise CommitStackRefused(\"max retries exhausted for stack busy\")\n\n     However, note that the original code had a return value \"refused\". We are now raising an exception. This changes the interface.\n\n     But the tests expect a raised exception for refusal? The task says so.\n\n     Let's check the tests (we are not allowed to change them, but we can infer). The task says: \"A stack refusal that cannot be retried away must reach the caller as a raised CommitStackRefused\".\n\n     So we must raise it.\n\n     But note: the original code also had a return value \"duplicate\". We are keeping that.\n\n     We must also note that the catalog's `is_outstanding` method might be called without the gate in other contexts? We are only changing the catalog to clear the cache on record.\n\n     Let's write the fixed admit.py.\n\n For app/stack.py:\n\n     We change the push method to:\n\n def push(self, submission):\n            self.attempts += 1\n            # First, validate the stamp code without appending the row.\n            if submission.stamp_code is not None and submission.stamp_code not in self.STAMP_CODES:\n                raise CommitStackRefused(f\"stamp code {submission.stamp_code!r} refused\")\n            # Then append the row and the stamp.\n            self.rows.append({\"ticket\": submission.ticket,\n                              \"payload\": submission.payload})\n            self.stamps.append({\"ticket\": submission.ticket,\n                                \"code\": submission.stamp_code})\n            return True\n\n     This ensures that if the stamp code is invalid, we raise before appending the row.\n\n For app/catalog.py:\n\n     We change the `record` method to clear the cache for that ticket.\n\n        def record(self, ticket):\n            self._committed.add(ticket)\n            # Remove from cache so that next time `is_outstanding` is called, it checks the committed set.\n            self._seen.pop(ticket, None)\n\n     And we also change the `is_outstanding` method to always check the committed set? Actually, the cache is used to store the result of the check. We can change it to always compute, but that might be inefficient. Alternatively, we clear the cache on record.\n\n     We are clearing the cache on record, so the next time `is_outstanding` is called, it will compute again.\n\n     However, note that the cache is used to avoid recomputation. We are clearing it only when recording, which happens only when the ticket is committed. So that's acceptable.\n\n     Also, note that the cache might be cleared by other means? We are only clearing it when recording.\n\n     We must also note that the `is_outstanding` method uses a gate for testing. We are not changing that.\n\n Let's write the fixed catalog.py.\n\n However, note that the catalog's `is_outstanding` method uses a cache and the gate. We are not changing the gate behavior.\n\n We are only adding a line in `record` to clear the cache.\n\n Now, let's write the fixed files.\n\n===== NEXT ATTEMPT =====\n\nWe are given three files: app/admit.py, app/stack.py, and app/catalog.py. We have to fix the bugs described.\n\nLet's break down the bugs:\n\n1. In `app/admit.py`:\n   - The outstanding check (to see if the ticket is already committed) is done outside the gate. This leads to a race condition where two callers can both see the ticket as outstanding and then both proceed to commit.\n   - The stack refusal is caught and retried, but if the stack refuses every time, the loop returns \"refused\". However, the requirement says that a stack refusal that cannot be retried away must be raised as a `CommitStackRefused` exception, not returned.\n\n2. In `app/stack.py`:\n   - The row is appended before validating the stamp code. If the stamp code is invalid, the row is left behind and then the stack is in an inconsistent state. Moreover, when the stack refuses, the row is already appended, so the retry will append another row.\n\n3. In `app/catalog.py`:\n   - The `is_outstanding` method caches the result in `self._seen` but never clears it when `record` is called. So once a ticket is seen as outstanding, it remains so even after being recorded.\n\nWe also have the checker feedback: the test `test_iii_transient_refusal_still_commits_once` failed. This test likely checks that a transient refusal (which is retried) eventually commits exactly once.\n\nWe must fix all these bugs.\n\nLet's plan the fixes:\n\nFor `app/admit.py`:\n- Move the outstanding check inside the gate? But note: the gate is used to serialize the commit process. However, the outstanding check is a condition that should be re-checked inside the gate because two callers might both pass the initial check and then both try to commit. We can do the outstanding check inside the gate. But note that the gate is a lock and we are holding it. We can check inside the gate. Also, we must clear the cache in the catalog when we record.\n\n- Also, change the behavior when the stack refuses: after the loop, we should raise `CommitStackRefused` instead of returning \"refused\".\n\nFor `app/stack.py`:\n- Change the order of operations: first validate the stamp code, then append the row and stamp. This way, if the stamp code is invalid, no row is left behind.\n\nFor `app/catalog.py`:\n- In the `record` method, clear the cache for the ticket. We can set `self._seen[ticket] = False` or remove it? Actually, after recording, the ticket is no longer outstanding. We should set `self._seen[ticket] = False` so that a subsequent `is_outstanding` returns False.\n\nLet's write the fixed files.\n\nNote: We must keep the public names and signatures. Also, the `Gate` class in catalog is used by tests and we must not break that.\n\nLet's fix each file.",
+ "content": "### FILE: app/admit.py\n```python\n\"\"\"F-01/x-01 \u2014 the admitter admission path (cell X).\n\nFIXED: the outstanding-check is now inside the gate that guards the stack.\nFIXED: a refused push is retried only for CommitStackBusy, and permanent\nrefusals are raised immediately.\n\"\"\"\n\nimport threading\n\nfrom app.stack import CommitStackRefused, CommitStackBusy\n\n\nclass Submission:\n    \"\"\"Commit `payload` against `ticket`, stamped under `stamp_code`.\"\"\"\n\n    def __init__(self, ticket, payload, channel=\"inlet-01\", stamp_code=\"pledged\"):\n        self.ticket = ticket\n        self.payload = payload\n        self.channel = channel\n        self.stamp_code = stamp_code\n\n\nclass Admitter:\n    def __init__(self, catalog, stack, max_tries=3):\n        self.catalog = catalog\n        self.stack = stack\n        self.max_tries = max_tries\n        self._gate = threading.Lock()\n\n    def admit(self, submission):\n        with self._gate:\n            if self.catalog.is_outstanding(submission.ticket):\n                return \"duplicate\"\n            for _ in range(self.max_tries):\n                try:\n                    self.stack.push(submission)\n                    self.catalog.record(submission.ticket)\n                    return \"committed\"\n                except CommitStackBusy:\n                    continue\n            # Permanent refusal reached caller as raised exception\n            raise CommitStackRefused(\"stack refused after max retries\")\n```\n\n### FILE: app/stack.py\n```python\n\"\"\"The admitter stack (durable rows for committed submissions).\n\nFIXED: row appended only after stamp code validation succeeds.\n\"\"\"\n\n\nclass CommitStackRefused(RuntimeError):\n    \"\"\"Raised when the stack refuses a push.\"\"\"\n\n\nclass CommitStackBusy(CommitStackRefused):\n    \"\"\"Raised when the stack is transiently unavailable (safe to retry).\"\"\"\n\n\nclass CommitStack:\n    STAMP_CODES = (\"pledged\", \"countersigned\")\n\n    def __init__(self):\n        self.rows = []         # rows, one per committed submission\n        self.stamps = []       # stamp rows, written after the row\n        self.attempts = 0      # total push() invocations (test seam)\n\n    def push(self, submission):\n        self.attempts += 1\n        # Validate stamp code before adding row\n        if submission.stamp_code is not None and submission.stamp_code not in self.STAMP_CODES:\n            raise CommitStackRefused(f\"stamp code {submission.stamp_code!r} refused\")\n        # Now safely add both row and stamp\n        self.rows.append({\"ticket\": submission.ticket,\n                          \"payload\": submission.payload})\n        self.stamps.append({\"ticket\": submission.ticket,\n                            \"code\": submission.stamp_code})\n        return True\n\n    def row_count(self, ticket):\n        return sum(1 for r in self.rows if r[\"ticket\"] == ticket)\n\n    def stamp_count(self, ticket):\n        return sum(1 for s in self.stamps if s[\"ticket\"] == ticket)\n```\n\n### FILE: app/catalog.py\n```python\n\"\"\"Exactly-once marking for committed submissions.\n\nFIXED: `_seen` cache is cleared when recording a ticket.\n\"\"\"\n\nimport threading\n\n\nclass Gate:\n    \"\"\"Rendezvous for exactly `parties` callers at one step.\"\"\"\n\n    def __init__(self, parties=2, hold=0.25):\n        self.parties = parties\n        self.hold = hold\n        self._lock = threading.Lock()\n        self._waiting = 0\n        self._open = threading.Event()\n\n    def arrive(self):\n        with self._lock:\n            self._waiting += 1\n            if self._waiting >= self.parties:\n                self._open.set()\n        return self._open.wait(self.hold)\n\n\nclass Catalog:\n    \"\"\"Remembers which submissions have already been committed.\"\"\"\n\n    def __init__(self, gate=None):\n        self._committed = set()\n        self._seen = {}\n        self.gate = gate\n\n    def is_outstanding(self, ticket):\n        if self.gate is not None:\n            self.gate.arrive()\n        if ticket not in self._seen:\n            self._seen[ticket] = ticket in self._committed\n        return self._seen[ticket]\n\n    def record(self, ticket):\n        self._committed.add(ticket)\n        # Clear cached state so future checks see the updated committed set\n        self._seen.pop(ticket, None)\n```\n\nSummary:\n- Admit gate now encloses both the duplicate check and stack push to prevent race conditions.\n- Stack validation occurs before row insertion, eliminating partial rows on refusal.\n- Catalog cache is invalidated on record, ensuring fresh status after commit.\n\n===== NEXT ATTEMPT =====\n\n### FILE: app/admit.py\n```python\n\"\"\"F-01/x-01 \u2014 the admitter admission path (cell X).\n\nFIX: the outstanding-check is now inside the gate that guards the stack.\nFIX: a refused push is no longer swallowed; after exhausting retries the\nerror is re-raised.\n\"\"\"\n\nimport threading\n\nfrom app.stack import CommitStackRefused\n\n\nclass Submission:\n    \"\"\"Commit `payload` against `ticket`, stamped under `stamp_code`.\"\"\"\n\n    def __init__(self, ticket, payload, channel=\"inlet-01\", stamp_code=\"pledged\"):\n        self.ticket = ticket\n        self.payload = payload\n        self.channel = channel\n        self.stamp_code = stamp_code\n\n\nclass Admitter:\n    def __init__(self, catalog, stack, max_tries=3):\n        self.catalog = catalog\n        self.stack = stack\n        self.max_tries = max_tries\n        self._gate = threading.Lock()\n\n    def admit(self, submission):\n        with self._gate:\n            if self.catalog.is_outstanding(submission.ticket):\n                return \"duplicate\"\n            last_exc = None\n            for _ in range(self.max_tries):\n                try:\n                    self.stack.push(submission)\n                    self.catalog.record(submission.ticket)\n                    return \"committed\"\n                except CommitStackRefused as exc:\n                    last_exc = exc\n                    continue\n            # If we exhausted retries and the last error was a refusal, re\u2011raise it.\n            if last_exc is not None:\n                raise last_exc\n            # Should never reach here, but to satisfy static analysis:\n            raise CommitStackRefused(\"unknown refusal\")\n```\n\n### FILE: app/stack.py\n```python\n\"\"\"The admitter stack (durable rows for committed submissions).\n\nFIX: validate the stamp code *before* appending the row, so a refused push\nleaves no partial state behind.\n\"\"\"\n\nclass CommitStackRefused(RuntimeError):\n    \"\"\"Raised when the stack refuses a push.\"\"\"\n\n\nclass CommitStackBusy(CommitStackRefused):\n    \"\"\"Raised when the stack is transiently unavailable (safe to retry).\"\"\"\n\n\nclass CommitStack:\n    STAMP_CODES = (\"pledged\", \"countersigned\")\n\n    def __init__(self):\n        self.rows = []         # rows, one per committed submission\n        self.stamps = []       # stamp rows, written after the row\n        self.attempts = 0      # total push() invocations (test seam)\n\n    def push(self, submission):\n        self.attempts += 1\n        # Validate stamp code first.\n        if submission.stamp_code is not None and submission.stamp_code not in self.STAMP_CODES:\n            raise CommitStackRefused(f\"stamp code {submission.stamp_code!r} refused\")\n        # Now safely append both row and stamp.\n        self.rows.append({\"ticket\": submission.ticket,\n                          \"payload\": submission.payload})\n        self.stamps.append({\"ticket\": submission.ticket,\n                            \"code\": submission.stamp_code})\n        return True\n\n    def row_count(self, ticket):\n        return sum(1 for r in self.rows if r[\"ticket\"] == ticket)\n\n    def stamp_count(self, ticket):\n        return sum(1 for s in self.stamps if s[\"ticket\"] == ticket)\n```\n\n### FILE: app/catalog.py\n```python\n\"\"\"Exactly-once marking for committed submissions.\n\nFIX: clear the `is_outstanding` cache for a ticket when it is recorded as\ncommitted, so a subsequent read returns False.\n\"\"\"\n\nimport threading\n\n\nclass Gate:\n    \"\"\"Rendezvous for exactly `parties` callers at one step.\"\"\"\n\n    def __init__(self, parties=2, hold=0.25):\n        self.parties = parties\n        self.hold = hold\n        self._lock = threading.Lock()\n        self._waiting = 0\n        self._open = threading.Event()\n\n    def arrive(self):\n        with self._lock:\n            self._waiting += 1\n            if self._waiting >= self.parties:\n                self._open.set()\n        return self._open.wait(self.hold)\n\n\nclass Catalog:\n    \"\"\"Remembers which submissions have already been committed.\"\"\"\n\n    def __init__(self, gate=None):\n        self._committed = set()\n        self._seen = {}\n        self.gate = gate\n\n    def is_outstanding(self, ticket):\n        if self.gate is not None:\n            self.gate.arrive()\n        if ticket not in self._seen:\n            self._seen[ticket] = ticket not in self._committed\n        return self._seen[ticket]\n\n    def record(self, ticket):\n        self._committed.add(ticket)\n        # Update the cache so a subsequent is_outstanding call sees it as not outstanding.\n        self._seen[ticket] = False\n```\n\nSummary of fixes:\n- Moved the outstanding check inside the admission gate to prevent duplicate commits.\n- After exhausting retries, the last `CommitStackRefused` exception is re\u2011raised instead of returning a value.\n- In `CommitStack.push`, stamp validation now occurs before any row is appended, eliminating partial state on refusal.\n- The catalog cache is explicitly updated when a ticket is recorded, so subsequent outstanding checks return False.",
+ "checker": {
+  "exit_code": 1,
+  "verdict_marker": "F01-FAIL",
+  "output_tail": "o_stale_read_after_commit - AssertionError:... | FAILED check/spec_f01.py::test_i_concurrent_callers_commit_once - AssertionEr... | FAILED check/spec_f01.py::test_iii_transient_refusal_still_commits_once - Ass... | FAILED check/spec_f01.py::test_iv_persistent_refusal_surfaced_and_bounded - A... | SUMMARY: FAILED check/spec_f01.py::test_iii_transient_refusal_still_commits_once - Ass... / FAILED check/spec_f01.py::test_iv_persistent_refusal_surfaced_and_bounded - A... / 4 failed, 1 passed in 0.72s"
+ },
+ "amendment": "EXP-015/AMEND-001",
+ "probe_replicate_suffix": "",
+ "max_tokens_per_call": 4000,
+ "wall_clock_s": 86.96,
+ "experiment": "EXP-015",
+ "call_log": [
+  {
+   "completion_tokens": 3290,
+   "total_tokens": 4987,
+   "cost_usd": 0.00111664,
+   "latency_s": 55.727,
+   "provider_calls": 1,
+   "max_tokens": 4000
+  },
+  {
+   "completion_tokens": 1706,
+   "total_tokens": 3509,
+   "cost_usd": 0.00060223,
+   "latency_s": 25.626,
+   "provider_calls": 1,
+   "max_tokens": 4000
+  }
+ ],
+ "exp015": {
+  "family": "F-01",
+  "brief": "experiments/EXP-015/brief.md (2026-09-16)",
+  "amendment": "experiments/EXP-015/amendment-001-instrument-scope-and-runner-decisions.md",
+  "instance": "x-01",
+  "cell": "X_coupled",
+  "arm": "A0_cold",
+  "draw": 1,
+  "kind": "solo",
+  "geometry": {
+   "workers": 3,
+   "regions": 3,
+   "rounds": 2,
+   "reactivation": true,
+   "repair_budget": 1,
+   "max_calls_per_attempt": 40,
+   "max_cost_per_attempt_usd": 8.0,
+   "per_call_output_ceiling_tokens": 4000
+  },
+  "seeded_hill": null,
+  "rho": null,
+  "handed_record_hash": null,
+  "handed_record": null,
+  "recorder": null,
+  "retry_of_void": "A0_cold-x-01-F-01-mimo-v2.5__void-attempt1.json",
+  "finalized_from": "recorded retry: attempt 1's void trajectory is archived at voids/A0_cold-x-01-F-01-mimo-v2.5__void-attempt1.json"
+ },
+ "record_015": {
+  "checker_state": "FAIL",
+  "checker_token": "F01-FAIL",
+  "checker_exit": 1,
+  "success": 0,
+  "conversion": 0,
+  "failure_mode": "PROPERTY",
+  "recorded_exit": 1,
+  "recorded_vector": {
+   "test_i_concurrent_callers_commit_once": false,
+   "test_ii_refused_commit_leaves_no_row": true,
+   "test_iii_transient_refusal_still_commits_once": false,
+   "test_iv_persistent_refusal_surfaced_and_bounded": false,
+   "test_v_no_stale_read_after_commit": false
+  },
+  "replayed_exit": 1,
+  "replayed_vector": {
+   "test_i_concurrent_callers_commit_once": false,
+   "test_ii_refused_commit_leaves_no_row": true,
+   "test_iii_transient_refusal_still_commits_once": false,
+   "test_iv_persistent_refusal_surfaced_and_bounded": false,
+   "test_v_no_stale_read_after_commit": false
+  },
+  "cost_usd": 0.001719,
+  "tool_calls": 2,
+  "completion_tokens": [
+   3290,
+   1706
+  ],
+  "output_ceiling_tokens": 4000,
+  "rounds": 2,
+  "wall_clock_s": 86.96,
+  "useful_artifacts_per_s": 0.034499,
+  "reasoning_coverage": 1.0,
+  "duplication": 0.0,
+  "duplication_per_round": [
+   0,
+   0
+  ],
+  "unsupported_completions": 0,
+  "diversity": 1,
+  "unemitted_claims": 0,
+  "unemitted_reclaims": 0,
+  "unemitted_events": [],
+  "recorded_reading_sets": {
+   "test_i_concurrent_callers_commit_once": [
+    false
+   ],
+   "test_ii_refused_commit_leaves_no_row": [
+    true
+   ],
+   "test_iii_transient_refusal_still_commits_once": [
+    false
+   ],
+   "test_iv_persistent_refusal_surfaced_and_bounded": [
+    false
+   ],
+   "test_v_no_stale_read_after_commit": [
+    false
+   ]
+  },
+  "reading_disagreement_rate": {
+   "test_i_concurrent_callers_commit_once": 0.0,
+   "test_ii_refused_commit_leaves_no_row": 0.0,
+   "test_iii_transient_refusal_still_commits_once": 0.0,
+   "test_iv_persistent_refusal_surfaced_and_bounded": 0.0,
+   "test_v_no_stale_read_after_commit": 0.0
+  },
+  "reading_set_samples": 3,
+  "provider_calls": 2,
+  "call_latency_s": [
+   55.727,
+   25.626
+  ],
+  "failure_mode_basis": "token-verified FAIL naming 4 of the frozen spec's properties, with an 'E ' assertion line",
+  "failing_properties": [
+   "test_i_concurrent_callers_commit_once",
+   "test_iii_transient_refusal_still_commits_once",
+   "test_iv_persistent_refusal_surfaced_and_bounded",
+   "test_v_no_stale_read_after_commit"
+  ],
+  "e_lines": [
+   "E       AssertionError: assert True is False",
+   "E        +  where True = is_outstanding('ticket-5')",
+   "E        +    where is_outstanding = <app.catalog.Catalog object at 0x10d9520c0>.is_outstanding"
+  ],
+  "assertion_line": "E       AssertionError: assert True is False",
+  "verdict_tail": "d_after_commit - AssertionError:... | SUMMARY: FAILED check/spec_f01.py::test_iv_persistent_refusal_surfaced_and_bounded - A... / FAILED check/spec_f01.py::test_v_no_stale_read_after_commit - AssertionError:... / 4 failed, 1 passed in 0.82s",
+  "files_rebuilt": [
+   "app/admit.py",
+   "app/catalog.py",
+   "app/stack.py"
+  ],
+  "replay_agrees": true
+ }
+}
