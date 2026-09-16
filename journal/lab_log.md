@@ -7395,3 +7395,51 @@ Phase R is still in flight and is not being claimed as finished here. At this li
 **What is NOT yet known, and will not be claimed from a partial file:** E1 (`delivered_by_draw ≥ 12/15` **per cell**). The recorder blocks for the decoupled cell are 1 of 15, so no cell-level rate is reportable yet even though the coupled cell is 15/15 delivered. The driver renders `--instrument` itself when the last block lands and returns its exit code; **exit 5 INSTRUMENT is a registered outcome that stops the study before any colony arm**, never a crash and never a hole in the record.
 
 **Evidence:** `probes/drive_015_r.log`, `recorder/x-01.json`…`x-15.json` + `recorder/y-01.json`, `spend_ledger.jsonl`. No bar, threshold, endpoint, arm, N, cell, geometry, model, provider, timeout, budget or seal touched; no instrument edited; `EXP-007`…`EXP-014` untouched and unread.
+
+## 2026-09-16 18:25 UTC (2026-09-16 14:25 EDT) — `EXP-015` **Phase R is COMPLETE and E1 CLEARS IN BOTH CELLS** at **15/15 delivered-by-draw** (bar 12/15), so the colony read is admissible — and the phase bought that with **two timeout casualties and two host-starvation refusals**, all four repaired in place, **0 instances lost**
+
+### What ran (live; the registered path, resumed in place four times)
+
+`scripts/drive_exp015.py --phase r` resumed from the counter store that the blockless `started` `y-02` left behind, and needed four invocations to finish — every one of them the same registered phase, every stop a named condition with its next action preserved:
+
+1. **12:51:42 -> 13:26:12** — `y-02` **attempt 2 delivered** (438.0 s; its first call pinned the 6 000-token ceiling — `ceiling_bound` — and the registered retry parsed, so `delivered_by: retry`); `y-03`...`y-06` delivered; **`y-07` TIMEOUT at the driver's own 900 s per-operation bound** (seal check: 270 files, 0 mismatches -> INTACT).
+2. **13:28:02 -> 13:34:00** — `y-07` **attempt 2 delivered** (108.3 s), `y-08`, `y-09` delivered; **`y-10` REFUSED by the host-load gate** — `load1 142.2 on 8 cores exceeds the refusal threshold 48` — **$0.00 spent, no counter written, no ledger line, no key read**.
+3. **13:40:04 -> 13:48:45** — `y-10`, `y-11`, `y-12` delivered; **`y-13` REFUSED by the host-load gate** (`load1 182.3`), again $0.00 and nothing written.
+4. **13:51:23 -> 14:02:17** — `y-13`, `y-14`, `y-15` delivered; the driver logged `PHASE R COMPLETE — 30 run(s) exited 0, 0 token-verified FAIL(s), 0 skipped as already done` and then ran `--instrument` **itself**, returning **rc=0**.
+
+One ledger operation by hand, and it is the registered recovery: `--reconcile-spend 0.023096` closing `y-07` attempt 1 (below). **No runner, driver, gate, seal, manifest, bar, threshold, endpoint, arm, N, cell, geometry, model, provider, Python interpreter or timeout was edited this tick.**
+
+Zero-cost before any dollar: `scripts/kernel_conformance.py --exp EXP-015`, re-run at this tick's close, reads **PROVEN — exit 0, 15 proven / 0 not proven / 0 waived**. That is the certificate standing *underneath* Phase B1, rendered after Phase R and before any colony arm.
+
+### The reading — E1, and everything the brief requires beside it
+
+| cell | delivered-by-draw | bar | first-attempt | all-calls emitted | Wilson 95 % | exact CP 95 % |
+|---|---|---|---|---|---|---|
+| `X_coupled` | **15/15** | >= 12/15 | 14/15 = 0.9333 | 15/16 = 0.9375 | [0.80, 1.00] | [0.78, 1.00] |
+| `Y_decoupled` | **15/15** | >= 12/15 | 14/15 = 0.9333 | 15/16 = 0.9375 | [0.80, 1.00] | [0.78, 1.00] |
+
+- **The store holds 30 of 30 blocks and not one is undelivered.** `delivered_by` is **28 `first` + 2 `retry`** (`x-15`, `y-02`) — both retries spent on a **parse failure at the ceiling**, which is exactly the failure I-2 registers for.
+- **Per-call census: 32 calls, 2 non-parsed, both `ceiling_bound` at exactly 6 000 tokens** (`x-15` 189.7 s / $0.002026; `y-02` 261.5 s / $0.001690) — **6.3 % of calls**, against `EXP-013`'s 9 of 17 dead at 4 000 and `EXP-014`'s 4 of 18 dead at 6 000. Every class carries its own tokens, latency and cost, and **both ceiling deaths were recovered by the registered retry instead of being lost**.
+- **Recorder line item: $0.027376 (`X`) + $0.037180 (`Y`) = $0.064556** over 30 closes; **latency 70.9 s ... 703.8 s, mean 175.3 s** — recorded as a MEASURED provider/scheduler variable (`LAB_RULES` §10) with **no cause asserted** for the spread.
+- **Dose census, recorded and never gated:** `X` 9 `uncoupled` / 6 `coupled`; `Y` 12 `uncoupled` / 3 `coupled` (21 / 9 overall). This is raw material for E2 and the §5.4/§5.5 reads; **no claim is made here about what it means**, and the gate's own dose rule (C-2, §3.2) is the authority on how every block counts.
+
+### The two casualties and the two refusals — named, priced, none of them hidden
+
+- **`y-02` attempt 1** (settled by the previous tick; ledger line 96): killed by the driver's 900 s bound with no block, no trajectory and no receipt of its own; **conservative settlement $0.023096** (2x the largest closed recorder unit, `y-01` $0.011548), disclosed as **not a measured bill**; **attempt 2 delivered**.
+- **`y-07` attempt 1** (settled this tick, same rule, same disclosure): **$0.023096**, with the note written into the ledger; **attempt 2 delivered in 108.3 s**. The declared retry is now spent, and **no third call will be made for this instance**.
+- **Casualty count: 2 of 30 instances, both recovered on the registered second attempt, 0 instances lost to the instrument.**
+- **Refusals are not casualties.** Both host-load refusals wrote nothing, spent nothing and read no key, and both instances delivered on the very next resume. The guard did its job — it refused a run a starved host would have billed and then lost.
+
+### Evidence
+
+`probes/phase_r_instrument_015.json` (`cleared_all: true`; both cells 15/15; the census and intervals above); `probes/drive_015_r.log` (four resumes, every stop quoted, `PHASE R COMPLETE`, `E1 INSTRUMENT rc=0`); `recorder/x-01.json` ... `x-15.json` and `recorder/y-01.json` ... `y-15.json`; `counters/recorder-*.json` (30, all `status: done`); `spend_ledger.jsonl`; `probes/kernel_conformance_015.json` (`PROVEN`, 15 / 0 / 0).
+
+**Spend at this line: $0.178682 of the $2.80 stop-line (6.4 %)** — 126 ledger entries, $0.130308 recorded, $0.048374 reconciled (the two conservative casualty settlements plus the Phase-A relocate void), **0 unreconciled attempts**.
+
+### Next action
+
+1. **Phase B1** — per cell, `C1_field` then `R3` over the 15 instances (60 runs) at the frozen geometry, then `--score`; **B2** (`R4`) after it. E1 cleared in both cells, so the brief's own precondition for opening the colony read is met, and the driver is resumable across ticks.
+2. **Then** the registered close-out order: census -> repairs -> audit -> `--score` -> the gate **ONCE** -> `results.md` -> `SYN-015`.
+3. Not next, and fenced: the second cohort, `HYP-021`'s cap sweep, `HYP-018`, cross-attempt transfer, `C0`, calibration, reclaim. No model/provider slug, proxy, Python, timeout, budget, cell or geometry change is authorized.
+
+**Mood:** what `EXP-013` died of was a ceiling with nothing behind it; what this phase met is the same ceiling with a registered retry behind it — two dead calls out of thirty-two, both priced, both retried, thirty blocks on disk and not one draw lost. The honest half is that the recorder did not sail through, it was *carried*: by one declared retry, two conservative settlements that say out loud they are not bills, and a host-load gate that made me watch this box's load average climb past 180 and refuse to spend a cent on a run it would only have lost. Two of today's five stops were the lab protecting itself. 📐✅🐜
