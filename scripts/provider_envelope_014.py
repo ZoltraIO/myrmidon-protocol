@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""EXP-014 — the PROVIDER-ERROR-ENVELOPE casualty class. STAGED, $0.00, not yet wired.
+"""EXP-014 — the PROVIDER-ERROR-ENVELOPE casualty class. LANDED 2026-09-15 14:30 EDT; $0.00, no key, no network.
+
+(This line read "STAGED ... not yet wired" until the B2 boundary. Corrected there: the class was landed
+at the B1 boundary, tick 10 — `run_exp014.py` imports it at line 105 and reads it at both crash sites —
+and the `wired` field below is now a READING of the runner's own source rather than a constant.)
 
 THE EVENT THIS ANSWERS (journal 2026-09-15 05:00 EDT; `R3` draw 4, announced 08:31:53Z):
 
@@ -39,22 +43,29 @@ The accepted key set is DERIVED from the frozen function's own source by `inspec
 and `--selftest` pins the derivation — so if the frozen call site ever changes shape (a frozen-file
 signature event), this fixture fires instead of silently mis-classifying.
 
-WHY IT IS NOT WIRED YET (and the exact clean-window edit)
+IT **IS** WIRED (landed 2026-09-15 14:30 EDT, at the B1 boundary)
 
-`LAB_RULES` §9 and the 05:00 escalation's own default: **no instrument is edited while `B1` is live.**
-The driver spawns a fresh `run_exp014.py` process per run, so an edit mid-phase would apply to the next
-paid run — the half-finished-edit hazard. The clean window is the **B1 boundary** (B1's 30 runs home,
-before the census/audit/score), and the edit is four mechanical steps:
+`LAB_RULES` §9: **no instrument is edited while a phase is live.** The driver spawns a fresh
+`run_exp014.py` process per run, so an edit mid-phase would apply to the next paid run — the
+half-finished-edit hazard. The clean window was the **B1 boundary** (B1's 30 runs home, before the
+census/audit/score), and the edit landed as the four mechanical steps rehearsed here:
 
-  1. `scripts/run_exp014.py`: `import provider_envelope_014 as PE` beside the other imports;
-  2. at BOTH crash sites (the recorder loop and the arm loop, currently
-     `if transport_casualty(exc):`) read `if transport_casualty(exc) or PE.provider_casualty(exc):`;
-  3. `--dry` step 7 (iii) gains the two rows this fixture already proves (envelope ⇒ True,
-     local defect ⇒ False), so the pin keeps covering both directions;
-  4. re-run `--dry`, extend `scripts/casualty_fixture_014.py` with an ENVELOPE world (it drives the
-     real `close_transport_casualty` against a temp ledger — the one part this fixture deliberately
-     does NOT exercise), re-run the Scientific Kernel and extend `experiments/EXP-014/conformance.json`
-     for the widened instance of `TRANSPORT_OR_TIMEOUT_CASUALTY`.
+  1. `scripts/run_exp014.py`: `import provider_envelope_014 as PE` beside the other imports — landed at
+     line 105;
+  2. at BOTH crash sites (the recorder loop and the arm loop, which read
+     `if transport_casualty(exc):`) → `if transport_casualty(exc) or PE.provider_casualty(exc):` —
+     landed at lines 957 and 2406;
+  3. `--dry` step 7 (iii) gained the two rows this fixture proves (envelope ⇒ True, local defect ⇒
+     False), so the pin keeps covering both directions;
+  4. `--dry` re-run at exit 0, `scripts/casualty_fixture_014.py` extended with an ENVELOPE world (it
+     drives the real `close_transport_casualty` against a temp ledger — the one part this fixture
+     deliberately does NOT exercise), the Scientific Kernel re-read, and `conformance.json` widened for
+     the new instance of `TRANSPORT_OR_TIMEOUT_CASUALTY`.
+
+Two live tests of the landing have since happened, and both are filed: `R4` draw 2 (19:07:51Z) and draw
+13 (22:39:46Z) each died on the registered 300 s per-call timeout and each closed its OWN pair at the
+crash site ($0.041004 and $0.035180; `probes/live_casualty_014.json`). What is still untested live is
+this class specifically — no provider error envelope has occurred since the landing.
 
 Nothing above changes a bar, threshold, endpoint, arm, `N`, geometry, model, timeout, budget, seal or
 verdict mapping. What it changes is who prices a provider death: the crash site, not an operator.
@@ -65,6 +76,7 @@ Usage:  python3 scripts/provider_envelope_014.py --selftest      # $0.00, no key
 from __future__ import annotations
 
 import inspect
+import hashlib
 import json
 import sys
 import urllib.request
@@ -348,9 +360,27 @@ def selftest() -> int:
           "(the receipts are written after this check, and are the only writes this script makes)")
 
     Path.write_text = _real_write_text          # stop watching before writing the receipts
+    # A READING, not a constant. The field said `False` from 09:35 EDT until the B2 boundary, when it
+    # had been stale for nine hours: the class landed at the B1 boundary. It is now derived from the
+    # runner's own source, with the needle assembled from two pieces so the census cannot count its own
+    # literal: `wired` is True only when BOTH crash sites read the additive predicate and none reads
+    # the bare one.
+    _runner_src = (LAB / "scripts" / "run_exp014.py").read_text()
+    _wired_needle = "transport_casualty(exc) or PE." + "provider_casualty(exc):"
+    _bare_needle = "if transport_casualty(exc):"
+    wired_sites = [i + 1 for i, ln in enumerate(_runner_src.splitlines()) if _wired_needle in ln]
+    bare_sites = [i + 1 for i, ln in enumerate(_runner_src.splitlines())
+                  if ln.strip() == _bare_needle]
+    imports_pe = any(ln.strip().startswith("import provider_envelope_014 as PE") for ln in
+                     _runner_src.splitlines())
     payload = {"experiment": "EXP-014", "at": f"{STAMP}", "instrument":
-               "scripts/provider_envelope_014.py", "wired": False,
-               "staged_for": "the B1 boundary (LAB_RULES 9: no instrument edit under a live phase)",
+               "scripts/provider_envelope_014.py", "wired": bool(imports_pe and wired_sites
+                                                                  and not bare_sites),
+               "wired_reading": {"imported_as_PE": imports_pe, "wired_crash_sites": wired_sites,
+                                 "bare_crash_sites": bare_sites,
+                                 "runner_sha256": hashlib.sha256(
+                                     (LAB / "scripts" / "run_exp014.py").read_bytes()).hexdigest()},
+               "landed_at": "2026-09-15 14:30 EDT (the B1 boundary; journal tick 10)",
                "accepted_classes": [c.__name__ for c in _ENVELOPE_CLASSES],
                "accepted_args": [list(k) for k in sorted({(k,) for k in subscripts})],
                "accepted_lines": sorted(accepted_lines),

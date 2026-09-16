@@ -223,6 +223,41 @@ DEFER_SLEEP_S = 180
 DEFER_CAP_S = 6 * 3600
 
 
+def settled_casualty_state(arm, draw, ledger=None):
+    """Did this no-record draw's announced pair close with `casualty: True`? Read-only, $0.00.
+
+    The runner settles a provider transport death AT THE CRASH SITE and stamps `casualty: True` on
+    the closure. When that closure belongs to THIS draw's LAST announced pair, the draw produced no
+    record because the provider's transport died and the loss was already priced -- not because the
+    lab is broken. The identity is the runner's own `ledger_key` (arm, draw, attempt, role), so a
+    recorder death cannot settle an arm draw and a casualty on a superseded attempt ordinal cannot
+    hide the attempt that is actually unaccounted for.
+    """
+    lines = X.spend_ledger() if ledger is None else ledger
+    ann = None
+    for e in lines:
+        if (e.get("arm") == arm and int(e.get("draw") or 0) == int(draw)
+                and e.get("event") in ("attempt_started", "recorder_started")):
+            ann = e
+    if ann is None:
+        return False, "no announcement in the ledger for this draw"
+    key = X.ledger_key(ann)
+    for e in lines:
+        if e.get("event") in ("attempt_finished", "recorder_finished") and X.ledger_key(e) == key:
+            if e.get("casualty") is True:
+                return True, (f"{e.get('exception')} already settled at the crash site for "
+                              f"${float(e.get('cost_usd') or 0.0):.6f}")
+            return False, "the pair closed WITHOUT the casualty flag (a record or a refusal)"
+    for e in lines:
+        if e.get("event") == "reconciled":
+            for r in (e.get("resolves") or []):
+                if len(r) >= 3 and tuple(r[:3]) == key[:3]:
+                    return False, ("the pair was closed BY HAND (a `reconciled` line) -- a "
+                                   "reconciliation happens between drives, not at a crash site, so "
+                                   "it is NOT an automatic settlement")
+    return False, "the announced pair is still OPEN -- the guard must refuse, not resume"
+
+
 def runner_says_starved() -> bool:
     """Ask the runner's OWN preflight for the starvation verdict — one source of truth for the
     threshold, ~2 s, $0.00, no key, no network. Used only to skip a doomed dry re-run."""
@@ -316,6 +351,14 @@ def drive(phase: str) -> int:
                     f"host is quieter and it will pick up at {arm} draw {d}.")
                 return 5
             time.sleep(DEFER_SLEEP_S)
+            continue
+        settled, why = settled_casualty_state(arm, d)
+        if settled and not any(s in err for s in HARD_STOP):
+            log(f"  NO RECORD for {arm} draw {d} (counter {c.get('status')!r}) — the ledger line "
+                f"landed as a CLOSED casualty ({why}): the provider's transport died and the loss "
+                f"is already priced, so this is NOT a driver failure. Consecutive failures stay "
+                f"{fails}; the next draw runs.")
+            i += 1
             continue
         fails += 1
         log(f"  NO RECORD for {arm} draw {d} (counter {c.get('status')!r}) — "
