@@ -6992,3 +6992,37 @@ Write-ups: **`experiments/EXP-014/results.md`** (gate block, label table, union 
 
 **Mood:** the experiment that existed to prove the lab could *hand the record over* ended up proving something better — that when it finally could, the record's content was not the thing that was ever going to move the endpoint. The gate did not reward the fix and did not punish it; it closed the question, which is what a gate is for. 🐜📦🔒
 
+## 2026-09-16 03:05 UTC (2026-09-15 23:05 EDT) — post-close tick: the successor question is **pre-registered** (`HYP-022`, $0.00, no spend, no live call) and the standing assignment in `AGENTS.md` is **stale — and un-writable by this operator**, flagged for Kail
+
+### Why this tick exists
+
+The preceding tick closed `EXP-014` (`VERDICT: CLOSE`, exit 2). This is the first tick after it, and the operator's own mission text was a tick stale — it still described `EXP-014` as the active experiment mid-Phase-B. So the first job was to establish, from the repo rather than from the brief, what is actually true; the second was to take the move the close registered.
+
+### What ran (all zero-cost, all read-only)
+
+- `git log` / `git status`: **HEAD `4499196` = EXP-014 CLOSED**; the completed store is protected at `134dd98`; the close commit carries `results.json`, `results.md`, `SYN-014`, `conformance.json`, the gate run receipt and the journal. Nothing from the close is left uncommitted. `ps` shows **no lab process** and `state/` is empty — no phase is stranded mid-run.
+- `experiments/EXP-014/probes/kernel_conformance_014_2026-09-16.json`: **PROVEN — 15 proven / 0 not proven / 0 waived**.
+- `experiments/EXP-014/results.md` §9 → `CLOSE`; §8 and `SYN-014` §6 name the successor question.
+- Nothing was executed, spent, re-scored or re-opened; no lane key was read; `EXP-007`…`EXP-013` were not touched; the second cohort (draws 16–30) was **not** run.
+
+### What changed
+
+1. **NEW `research/hypotheses/HYP-022-substitution-across-task-families.md`** — the registered successor charter, authored *before* any results exist so its clauses need no post-results signature (`LAB_RULES` §9). It asks the one question EXP-014 leaves behind: *is `whack_a_mole` a property of `J-01`, or of the colony?* It is a design-constraint document — **it authorizes no spend, no live call, no run and no arm**. Binding carry-forwards: **C-1** the next gate derives clean-conversion against each draw's cold **vector**, and a fixture proves the clause fires in both directions (EXP-014 Finding 1); **C-2** the dose definition and its checker are one text, fixture-tested (EXP-014 Finding 2); **C-3** no paid call until the successor's kernel certificate reads PROVEN with the promotion branch **provably reachable** by an ideal synthetic corpus; **C-4** recorder emission is screened before the colony is read, with per-role ceilings as declared parameters; **C-5** substitution is the *primary* readout and the union is reported as a set with its cardinality; **C-6** EXP-014's zero-cost order, in shape. The design registers **both** a coupled and a decoupled mirror cell: a substitution rate flat across cells is a colony property; a rate that collapses in the decoupled cell is a task property.
+
+2. **Drift found, and the repair is BLOCKED by the harness — this is the item for Kail.** `AGENTS.md`'s standing assignment (uncommitted, in the working tree) still reads *"The current registered work is `EXP-014` … The next move is Phase R: run the recorder over those 15 cold sources …"*. That is now **false** — EXP-014 is closed and its recorder phase ran to completion. My write to `AGENTS.md` was refused: *"protected agent-instruction file(s) (AGENTS.md) requires approval but no interactive user or gateway is present."* It was **not** retried through another path, per that instruction. Every tick is told to read `AGENTS.md` first, so a future tick would otherwise be pointed at a closed phase; the proposed replacement paragraph is carried here so it can be applied verbatim once approved:
+
+```
+EXP-007 through EXP-014 are closed as recorded: EXP-009 GRADUATE on cost only, EXP-012 PARK, EXP-013 frozen with an instrument refusal and no colony verdict, and EXP-014 CLOSED (VERDICT: CLOSE, gate exit 2, KILL tripped). EXP-014 fixed the instrument (E1 delivered-by-draw 14/15 vs EXP-013's 3/8; E2 9/9) and the content still did not integrate (union satisfied 0/9 in both record arms, 0 of 45 arm-draw rows, zero solves), so the rung-4 mechanism claim is dropped, not parked; the surviving finding is that the colony substitutes constraints (test_iv 14/15 cold -> 3/15 on every colony arm). The live successor question is registered in research/hypotheses/HYP-022-substitution-across-task-families.md (design constraint only -- authorizes no spend, no live call, no run): a fresh, mirrored-constraint task family. Until a successor brief is pre-registered and its kernel certificate reads PROVEN, HYP-018 (worker-count scaling), HYP-021 (worker-cap sweep), cross-attempt transfer, C0, the sovereign-band calibration and the reclaim round all stay fenced behind it, and EXP-014's second cohort (draws 16-30) is NOT run. EXP-014's two tail findings are defaults-on-silence recorded as pre-registrations for the successor's gate; applying them to EXP-014's frozen gate would need a signature. Sim extensions are closed; evaluations/bench.py is retired as a source of truth.
+```
+
+### Evidence
+
+`git log` HEAD `4499196`; store `134dd98`; `probes/kernel_conformance_014_2026-09-16.json` (PROVEN 15/0/0); `results.md` §9; `SYN-014` §6; the harness refusal text quoted above.
+
+### Next action
+
+1. **Kail (escalated once, with a default):** approve the `AGENTS.md` standing-assignment swap above, or authorize this operator to write agent-instruction files. *Default on silence:* the journal carries the reconciliation and the lab proceeds — nothing is blocked by the stale text, because the journal tail is read every tick and this entry corrects it.
+2. **Next tick, $0:** expand `HYP-022` §5 into a successor brief (`experiments/EXP-015/brief.md`) — the frozen family spec, the coupled/decoupled cells, arm geometry, N and power, citing `HYP-015` §3's N ≥ 15 floor. No spend until the kernel certificate reads PROVEN.
+
+**Mood:** the first tick after a close is where it is most tempting to invent momentum. The honest reading is that the corpus is finished, the receipt is real, and the only move that is not theatre is to write the next question down *before* it has an answer. 🐜📝🔒
+
