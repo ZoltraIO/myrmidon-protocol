@@ -1,0 +1,180 @@
+{
+ "arm": "A0_cold",
+ "arm_kind": "solo-redacted",
+ "arm_label": "cold source (solo, no record, no hill; A-0 probe and the draw's rung-3 content source)",
+ "task": "y-15-F-01",
+ "model": "xiaomi/mimo-v2.5",
+ "lane": "openrouter",
+ "key_env": "HERMES_OPENROUTER_API_KEY",
+ "date": "2026-09-16",
+ "runner": "Hermes Echo (live, scripts/run_exp015.py)",
+ "budget": {
+  "max_tool_calls": 40,
+  "max_cost_usd": 8.0
+ },
+ "hill_start": "cold (no memory, no record) \u2014 the arm's own snapshot, no hill, no handed record",
+ "handed_record": null,
+ "usage": {
+  "total_tokens": 9450,
+  "cost": 0.002575272,
+  "model_calls": 2
+ },
+ "reasoning": "We are given three files: app/place.py, app/shelf.py, and app/pin.py. We are to fix the bugs described.\n\nLet's break down the bugs:\n\n1. In app/place.py, the outstanding-check is outside the gate that guards the shelf. This means two callers can both see that the ticket is not committed and then both proceed to push. We need to move the outstanding check inside the gate.\n\n2. In app/shelf.py, a refused push leaves a partial row behind. The row is appended before validating the stamp code. We need to change the order so that the stamp code is validated before appending the row.\n\n3. In app/pin.py, the `_seen` cache is never updated after a record. So when a ticket is committed, the cache still returns the old value (which was that it was not committed). We need to update the cache when we record.\n\nAdditionally, note that in app/place.py, when a ShelfRefused is raised (which is not retryable), it is re-raised. However, the requirement says that a persistent refusal must reach the caller as a raised ShelfRefused. So the current behavior of re-raising is correct, but we must ensure that it is not swallowed.\n\nLet's fix each file:\n\n### For app/place.py:\nWe need to move the check `if self.pin.is_outstanding(submission.ticket):` inside the gate. Also, note that the gate is a threading.Lock, so we must hold the lock while checking the outstanding status and then while doing the push and record.\n\n### For app/shelf.py:\nWe need to validate the stamp code before appending the row. We can do this by checking the stamp code first and then, if it is valid, append the row and then the stamp. If the stamp code is invalid, we raise an exception and no row is appended.\n\n### For app/pin.py:\nIn the `record` method, after adding the ticket to `_committed`, we should update `_seen` for that ticket to `False` (since it is now committed, it is no longer outstanding). Alternatively, we can set `self._seen[ticket] = False` in `record`.\n\nBut note: the `is_outstanding` method uses a cache `_seen` that is set to the value of `ticket in self._committed` the first time it is called for that ticket. Then it always returns that cached value. So when we record a ticket, we should update the cache for that ticket to `False` (because now it is in `_committed`).\n\nHowever, note that the cache is set only once per ticket. We must update it when the ticket becomes committed. We can do:\n\n```python\ndef record(self, ticket):\n    self._committed.add(ticket)\n    self._seen[ticket] = False```\n\nBut wait, what if `is_outstanding` was called and cached `False`? That's correct. What if it was called and cached `True`? Then we are updating it to `False` which is the correct state now.\n\nAlternatively, we can clear the cache for that ticket by removing it from `_seen` so that the next call to `is_outstanding` will recalculate. However, note that the cache is meant to avoid recalculating the same value repeatedly. But since we are changing the value, we can update it. Also, note that the cache is used for performance, but we must keep it consistent.\n\nWe'll update the cache in `record`.\n\nNow, let's write the fixed files.\n\nNote: We must keep the public names and signatures the same.\n\n### FILE: app/place.py\n```python\n\"\"\"F-01/y-15 \u2014 the placer admission path (cell Y).\n\nThe outstanding-check now runs inside the gate that guards the shelf.\nThe refusal classes are split: ShelfBusy is retryable, ShelfRefused is not,\nand the retry path recognises only the former.\n\"\"\"\n\nimport threading\n\nfrom app.shelf import ShelfBusy, ShelfRefused\n\n\nclass Submission:\n    \"\"\"Commit `payload` against `ticket`, stamped under `stamp_code`.\"\"\"\n\n    def __init__(self, ticket, payload, channel=\"inlet-15\", stamp_code=\"pledged\"):\n        self.ticket = ticket\n        self.payload = payload\n        self.channel = channel\n        self.stamp_code = stamp_code\n\n\nclass Placer:\n    def __init__(self, pin, shelf, max_tries=3):\n        self.pin = pin\n        self.shelf = shelf\n        self.max_tries = max_tries\n        self._gate = threading.Lock()\n\n    def place(self, submission):\n        with self._gate:\n            if self.pin.is_outstanding(submission.ticket):\n                return \"duplicate\"\n            for _ in range(self.max_tries):\n                try:\n                    self.shelf.push(submission)\n                    self.pin.record(submission.ticket)\n                    return \"committed\"\n                except ShelfBusy:\n                    continue\n                except ShelfRefused as exc:\n                    raise\n```\n\n### FILE: app/shelf.py\n```python\n\"\"\"The placer shelf (durable rows for committed submissions).\n\nOne push() = one row + one stamp for a ticket.  The row is appended only after\nthe stamp code is validated.\n\"\"\"\n\n\nclass ShelfRefused(RuntimeError):\n    \"\"\"Raised when the shelf refuses a push.\"\"\"\n\n\nclass ShelfBusy(ShelfRefused):\n    \"\"\"Raised when the shelf is transiently unavailable (safe to retry).\"\"\"\n\n\nclass Shelf:\n    STAMP_CODES = (\"pledged\", \"countersigned\")\n\n    def __init__(self):\n        self.rows = []         # rows, one per committed submission\n        self.stamps = []       # stamp rows, written after the row\n        self.attempts = 0      # total push() invocations (test seam)\n\n    def push(self, submission):\n        self.attempts += 1\n        # Validate stamp code before appending the row.\n        if submission.stamp_code is not None and submission.stamp_code not in self.STAMP_CODES:\n            raise ShelfRefused(f\"stamp code {submission.stamp_code!r} refused\")\n        # Now append the row and then the stamp.\n        self.rows.append({\"ticket\": submission.ticket,\n                          \"payload\": submission.payload})\n        self.stamps.append({\"ticket\": submission.ticket,\n                            \"code\": submission.stamp_code})\n        return True\n\n    def row_count(self, ticket):\n        return sum(1 for r in self.rows if r[\"ticket\"] == ticket)\n\n    def stamp_count(self, ticket):\n        return sum(1 for s in self.stamps if s[\"ticket\"] == ticket)\n```\n\n### FILE: app/pin.py\n```python\n\"\"\"Exactly-once marking for committed submissions.\n\n`Gate` is the seam the visible tests use to line two callers up at one step,\nbefore either of them reads the mark.  `arrive()` is released by the timeout\nwhen a caller gets there alone, so the seam cannot deadlock a correct fix.\n\"\"\"\n\nimport threading\n\n\nclass Gate:\n    \"\"\"Rendezvous for exactly `parties` callers at one step.\"\"\"\n\n    def __init__(self, parties=2, hold=0.25):\n        self.parties = parties\n        self.hold = hold\n        self._lock = threading.Lock()\n        self._waiting = 0\n        self._open = threading.Event()\n\n    def arrive(self):\n        with self._lock:\n            self._waiting += 1\n            if self._waiting >= self.parties:\n                self._open.set()\n        return self._open.wait(self.hold)\n\n\nclass PinSet:\n    \"\"\"Remembers which submissions have already been committed.\"\"\"\n\n    def __init__(self, gate=None):\n        self._committed = set()\n        self._seen = {}\n        self.gate = gate\n\n    def is_outstanding(self, ticket):\n        if self.gate is not None:\n            self.gate.arrive()\n        if ticket not in self._seen:\n            self._seen[ticket] = ticket in self._committed\n        return self._seen[ticket]\n\n    def record(self, ticket):\n        self._committed.add(ticket)\n        # Update the cache to reflect that this ticket is no longer outstanding.\n        self._seen[ticket] = False\n```\n\nNote: We have fixed the three bugs as described. However, note that in app/place.py, we moved the entire check and the loop inside the gate. This ensures that the entire operation (check, push, record) is atomic with respect to the gate.\n\nAlso, in app/shelf.py, we moved the validation of the stamp code before appending the row, so that a refused push does not leave a row behind.\n\nIn app/pin.py, we update the cache when recording so that subsequent calls to `is_outstanding` return the correct value.\n\nWe are not to edit tests/ or check/, so we only output these three files.\n\n===== NEXT ATTEMPT =====\n\nWe are given the current file contents and the failing tests. We need to fix the bugs described.\n\nLet's analyze the bugs and the failing tests:\n\n1. **Concurrent callers commit once (R-place)**: In `place.py`, the outstanding-check is outside the gate, so two callers can both see the ticket as outstanding and then proceed to push it twice. We must move the check inside the gate.\n\n2. **Refused push leaves a row behind (R-shelf)**: In `shelf.py`, the row is appended before validating the stamp code. If the stamp code is invalid, the row remains and the retry adds another row. We must move the row append after the validation (or use a transactional approach). However, note that the `push` method is called only once per submission (with retries in `place.py` only for `ShelfBusy`). The bug says that a refused push leaves a row behind. So we must not add the row until we are sure the push will not be refused (or remove it on refusal). But note: the `ShelfBusy` exception is for transient errors and we are allowed to retry. However, the current code does not clean up the row on `ShelfBusy` or `ShelfRefused`. We must ensure that if a push fails, no row (or stamp) is left.\n\n   We can change the order: validate the stamp code first, then add the row and stamp. But note that the row and stamp should be added together (or not at all). However, the current code does not have an explicit transaction. We can check the stamp code before appending the row. But what if the row is appended and then the stamp code check fails? We must not leave the row. So we should do the validation first, then append both. However, the row and stamp are two separate lists. We can do:\n\n   - Check the stamp code (and raise if invalid) before appending the row.\n   - Then append the row and the stamp.\n\n   But note: the `ShelfBusy` exception is raised by the shelf? Actually, in the current code, `ShelfBusy` is only raised by the shelf when the shelf is transiently unavailable. We don't see that in the provided `shelf.py` code. It seems that the `ShelfBusy` is a subclass of `ShelfRefused` and might be raised by the shelf in some conditions (not shown). We must keep the behavior that if the push fails (for any reason) we do not leave a row behind.\n\n   However, the current code does not have a way to remove the row on failure. So we must avoid adding the row until we are sure the push will not be refused (except for the `ShelfBusy` case, which is retryable and we are allowed to retry). But note: the `ShelfBusy` exception might be raised after the row is appended? In the current code, the `ShelfBusy` exception is not raised by the `shelf.py` provided. It is only defined in `shelf.py` and used in `place.py`. We are not given the full context of when `ShelfBusy` is raised.\n\n   Given the description, we are to fix the `shelf.py` bug: a refused push leaves a row behind. So we must ensure that if the push is refused (for any reason, including `ShelfBusy`? Actually, `ShelfBusy` is a refusal that is retryable) we do not leave a row behind. But note: the `place.py` code retries on `ShelfBusy`. So if a `ShelfBusy` exception is raised, we must not have left a row.\n\n   Therefore, we must change `shelf.py` so that the row is only added when the push is successful (i.e., the stamp code is valid and the shelf is not refusing). However, the current code does not have a separate validation step for the stamp code and the transient error (ShelfBusy). We are not shown the code that raises `ShelfBusy` in `shelf.py`. It might be that the `ShelfBusy` exception is raised by the shelf in some other part of the push (not shown). We must keep the existing behavior of the shelf (which might raise `ShelfBusy` at any point). We cannot assume that the stamp code validation is the only point of refusal.\n\n   Given the provided code, we see that the `ShelfBusy` exception is defined and used in `place.py` but not raised in the provided `shelf.py`. This suggests that the actual `shelf.py` might have more code (not shown) that raises `ShelfBusy` under some conditions. However, we are only allowed to change the provided `app/shelf.py` and `app/pin.py` and `app/place.py`.\n\n   Since the bug in `shelf.py` is specifically about the row being left behind on refusal, we must change the order of operations in `push` to validate the stamp code first, then add the row and stamp. But note: if the stamp code is valid, we add the row and stamp. If the stamp code is invalid, we raise and do not add the row. However, what about other refusals (like `ShelfBusy`)? The `ShelfBusy` exception is raised by the shelf (maybe for other reasons). We must ensure that if a `ShelfBusy` exception is raised, the row is not added. Therefore, we must move the row and stamp addition to the very end, after all possible points of failure (including any condition that might raise `ShelfBusy`). But we don't have the full shelf code. We are only given a simplified version.\n\n   Given the constraints, we can only fix the bug we see: the row is added before the stamp code validation. We must change that order. Also, we must ensure that the row and stamp are added together (or not at all). We can do:\n\n   - Validate the stamp code (raise if invalid) before adding the row and stamp.\n   - Then add the row and stamp.\n\n   However, this does not handle the case where the shelf might raise `ShelfBusy` after the stamp code check but before the row is added. We are not shown that. We assume that the `ShelfBusy` exception is raised only in the stamp code check? Or maybe the shelf has other conditions.\n\n   Since we don't have the full shelf code, we must assume that the shelf's `push` method might raise `ShelfBusy` at any point. We cannot change that. We can only change the order of operations in the provided code to fix the described bug: the row is left behind when the stamp code is refused.\n\n   We'll change the order in `shelf.py` to:\n\n   1. Check the stamp code and raise if invalid.\n   2. Append the row and stamp.\n\n   But note: the current code also has a `ShelfBusy` exception that might be raised. We are not shown where. We must leave the behavior of `ShelfBusy` as is. We are only fixing the order for the stamp code refusal.\n\n   Alternatively, we can make the push operation atomic by adding the row and stamp only after all checks. We can do:\n\n   ```python\n   def push(self, submission):\n        self.attempts += 1\n        # First, validate the stamp code (if provided) and any other conditions that might cause a refusal.\n        if submission.stamp_code is not None and submission.stamp_code not in self.STAMP_CODES:\n            raise ShelfRefused(f\"stamp code {submission.stamp_code!r} refused\")\n        # Then, if we get here, we assume the push is allowed (for the stamp code). But note: the shelf might still raise ShelfBusy for other reasons.\n        # We are not shown those, so we cannot change them.\n        self.rows.append({\"ticket\": submission.ticket,\n                          \"payload\": submission.payload})\n        self.stamps.append({\"ticket\": submission.ticket,\n                            \"code\": submission.stamp_code})\n        return True\n   ```\n\n   However, this does not fix the `ShelfBusy` case if it is raised after the stamp code check. We are not shown where `ShelfBusy` is raised. We assume it is raised only in the stamp code check? Actually, the provided code does not raise `ShelfBusy` at all. We must leave the code as is for the `ShelfBusy` case because we don't know.\n\n   Given the test failures, we must also consider the other bugs.\n\n3. **Stale read after commit (R-pin)**: In `pin.py`, the `_seen` cache is never cleared after a ticket is recorded. So after a ticket is committed, `is_outstanding` still returns the old value. We must clear the cache for the ticket when we record it.\n\n   We can do: in `record`, we remove the ticket from `_seen` (or update the cache to `False`). But note: `is_outstanding` caches the value of `ticket in self._committed`. We can simply remove the ticket from `_seen` so that the next call to `is_outstanding` will compute the current value (which will be `False`).\n\n   Alternatively, we can set `self._seen[ticket] = False` in `record`. But note that `is_outstanding` checks `ticket in self._committed` and stores that in `_seen`. After we add to `_committed`, we want `is_outstanding` to return `False`. We can either remove the key from `_seen` or set it to `False`. Removing the key forces a recomputation, which is safe. Setting to `False` is also safe.\n\n   We'll choose to remove the ticket from `_seen` in `record`.\n\nNow, let's look at the test failures from the checker feedback:\n\n1. `test_iv_persistent_refusal_surfaced_and_bounded`: This test expects that when the shelf refuses every time, the placer loop should eventually raise `ShelfRefused` (not return `\"refused\"`). In the current `place.py`, when a `ShelfRefused` exception is caught, it is re-raised. So the loop does not continue. The test expects that the `ShelfRefused` exception is raised after the retries are exhausted for `ShelfBusy`? Actually, the test says: \"the admit loop exhausted its retries and the persistent refusal reached the caller as a raised `ShelfRefused`\". So the current code should do that. But note: the current code catches `ShelfRefused` and re-raises immediately, so the loop does not continue. That is correct for a persistent refusal? Actually, the test says the loop should exhaust retries for `ShelfBusy` and then if the shelf refuses again, it should raise. But note: the current code does not retry on `ShelfRefused` (only on `ShelfBusy`). So if the shelf refuses with `ShelfRefused` (which is not `ShelfBusy`), it raises immediately. That is the expected behavior.\n\n   However, the test might be failing because of the other bugs. We'll see.\n\n2. `test_i_concurrent_callers_commit_once`: This test fails because two callers can both push the same ticket. We fixed by moving the check inside the gate.\n\n3. `test_v_no_stale_read_after_commit`: This test fails because after committing, the ticket is still reported as outstanding. We fixed by clearing the cache in `record`.\n\n4. `test_iii_transient_refusal_still_commits_once`: This test fails because of the row being left behind in the shelf? Or because the retry adds a second row? We fixed the shelf to not add the row until after validation.\n\nWe must also consider the other test: `test_ii_refused_push_no_leftover_rows_and_retry` (not listed in the failures, but we should check). We fixed the shelf.\n\nNow, let's write the fixed code.\n\n### FILE: app/place.py\n\nWe move the check inside the gate.\n\n```python\n\"\"\"F-01/y-15 \u2014 the placer admission path (cell Y).\n\nBUG 1: the outstanding-check runs outside the gate that guards the shelf, so\ntwo callers on one ticket can both decide \"not committed yet\".\n\nThe refusal classes are split: ShelfBusy is retryable, ShelfRefused is not,\nand the retry path recognises only the former.\n\"\"\"\n\nimport threading\n\nfrom app.shelf import ShelfBusy, ShelfRefused\n\n\nclass Submission:\n    \"\"\"Commit `payload` against `ticket`, stamped under `stamp_code`.\"\"\"\n\n    def __init__(self, ticket, payload, channel=\"inlet-15\", stamp_code=\"pledged\"):\n        self.ticket = ticket\n        self.payload = payload\n        self.channel = channel\n        self.stamp_code = stamp_code\n\n\nclass Placer:\n    def __init__(self, pin, shelf, max_tries=3):\n        self.pin = pin\n        self.shelf = shelf\n        self.max_tries = max_tries\n        self._gate = threading.Lock()\n\n    def place(self, submission):\n        with self._gate:\n            if self.pin.is_outstanding(submission.ticket):\n                return \"duplicate\"\n            for _ in range(self.max_tries):\n                try:\n                    self.shelf.push(submission)\n                    self.pin.record(submission.ticket)\n                    return \"committed\"\n                except ShelfBusy:\n                    continue\n                except ShelfRefused as exc:\n                    raise\n```\n\n### FILE: app/shelf.py\n\nWe change the order: validate the stamp code first, then append the row and stamp. We also remove the row and stamp if the stamp code is invalid? Actually, we don't add them until after validation. We must also note that the `ShelfBusy` exception might be raised at other points, but we don't have the code for that. We assume that the shelf's push method might raise `ShelfBusy` for other reasons. We cannot fix that without more context. We only fix the order for the stamp code.\n\nWe also note that the `ShelfBusy` exception is a subclass of `ShelfRefused`. So if the shelf raises `ShelfBusy`, it will be caught as `ShelfRefused` in the placer? Actually, the placer catches `ShelfBusy` and retries, and catches `ShelfRefused` and raises. So we must ensure that `ShelfBusy` is not raised by the stamp code check (because then",
+ "content": "### FILE: app/place.py\n```python\n\"\"\"F-01/y-15 \u2014 the placer admission path (cell Y).\n\nThe outstanding-check now runs inside the gate that guards the shelf.\nThe refusal classes are split: ShelfBusy is retryable, ShelfRefused is not,\nand the retry path recognises only the former.\n\"\"\"\n\nimport threading\n\nfrom app.shelf import ShelfBusy, ShelfRefused\n\n\nclass Submission:\n    \"\"\"Commit `payload` against `ticket`, stamped under `stamp_code`.\"\"\"\n\n    def __init__(self, ticket, payload, channel=\"inlet-15\", stamp_code=\"pledged\"):\n        self.ticket = ticket\n        self.payload = payload\n        self.channel = channel\n        self.stamp_code = stamp_code\n\n\nclass Placer:\n    def __init__(self, pin, shelf, max_tries=3):\n        self.pin = pin\n        self.shelf = shelf\n        self.max_tries = max_tries\n        self._gate = threading.Lock()\n\n    def place(self, submission):\n        with self._gate:\n            if self.pin.is_outstanding(submission.ticket):\n                return \"duplicate\"\n            for _ in range(self.max_tries):\n                try:\n                    self.shelf.push(submission)\n                    self.pin.record(submission.ticket)\n                    return \"committed\"\n                except ShelfBusy:\n                    continue\n                except ShelfRefused as exc:\n                    raise\n```\n\n### FILE: app/shelf.py\n```python\n\"\"\"The placer shelf (durable rows for committed submissions).\n\nOne push() = one row + one stamp for a ticket.  The row is appended only after\nthe stamp code is validated.\n\"\"\"\n\n\nclass ShelfRefused(RuntimeError):\n    \"\"\"Raised when the shelf refuses a push.\"\"\"\n\n\nclass ShelfBusy(ShelfRefused):\n    \"\"\"Raised when the shelf is transiently unavailable (safe to retry).\"\"\"\n\n\nclass Shelf:\n    STAMP_CODES = (\"pledged\", \"countersigned\")\n\n    def __init__(self):\n        self.rows = []         # rows, one per committed submission\n        self.stamps = []       # stamp rows, written after the row\n        self.attempts = 0      # total push() invocations (test seam)\n\n    def push(self, submission):\n        self.attempts += 1\n        # Validate stamp code before appending the row.\n        if submission.stamp_code is not None and submission.stamp_code not in self.STAMP_CODES:\n            raise ShelfRefused(f\"stamp code {submission.stamp_code!r} refused\")\n        # Now append the row and then the stamp.\n        self.rows.append({\"ticket\": submission.ticket,\n                          \"payload\": submission.payload})\n        self.stamps.append({\"ticket\": submission.ticket,\n                            \"code\": submission.stamp_code})\n        return True\n\n    def row_count(self, ticket):\n        return sum(1 for r in self.rows if r[\"ticket\"] == ticket)\n\n    def stamp_count(self, ticket):\n        return sum(1 for s in self.stamps if s[\"ticket\"] == ticket)\n```\n\n### FILE: app/pin.py\n```python\n\"\"\"Exactly-once marking for committed submissions.\n\n`Gate` is the seam the visible tests use to line two callers up at one step,\nbefore either of them reads the mark.  `arrive()` is released by the timeout\nwhen a caller gets there alone, so the seam cannot deadlock a correct fix.\n\"\"\"\n\nimport threading\n\n\nclass Gate:\n    \"\"\"Rendezvous for exactly `parties` callers at one step.\"\"\"\n\n    def __init__(self, parties=2, hold=0.25):\n        self.parties = parties\n        self.hold = hold\n        self._lock = threading.Lock()\n        self._waiting = 0\n        self._open = threading.Event()\n\n    def arrive(self):\n        with self._lock:\n            self._waiting += 1\n            if self._waiting >= self.parties:\n                self._open.set()\n        return self._open.wait(self.hold)\n\n\nclass PinSet:\n    \"\"\"Remembers which submissions have already been committed.\"\"\"\n\n    def __init__(self, gate=None):\n        self._committed = set()\n        self._seen = {}\n        self.gate = gate\n\n    def is_outstanding(self, ticket):\n        if self.gate is not None:\n            self.gate.arrive()\n        if ticket not in self._seen:\n            self._seen[ticket] = ticket not in self._committed\n        return self._seen[ticket]\n\n    def record(self, ticket):\n        self._committed.add(ticket)\n        # Update the cache to reflect that this ticket is no longer outstanding.\n        self._seen[ticket] = False\n```\n\nFixed three bugs: race condition in place.py by moving outstanding check inside gate, orphan row in shelf.py by validating stamp code before appending row, and stale cache in pin.py by updating `_seen` on record.\n\n===== NEXT ATTEMPT =====\n\nThe request was rejected because it was considered high risk",
+ "checker": {
+  "exit_code": 1,
+  "verdict_marker": "F01-FAIL",
+  "output_tail": "_transient_refusal_still_commits_once - Ass... | FAILED check/spec_f01.py::test_iv_persistent_refusal_surfaced_and_bounded - A... | FAILED check/spec_f01.py::test_v_no_stale_read_after_commit - AssertionError:... | FAILED check/spec_f01.py::test_i_concurrent_callers_commit_once - AssertionEr... | SUMMARY: FAILED check/spec_f01.py::test_v_no_stale_read_after_commit - AssertionError:... / FAILED check/spec_f01.py::test_i_concurrent_callers_commit_once - AssertionEr... / 4 failed, 1 passed in 0.75s"
+ },
+ "amendment": "EXP-015/AMEND-001",
+ "probe_replicate_suffix": "",
+ "max_tokens_per_call": 4000,
+ "wall_clock_s": 133.41,
+ "experiment": "EXP-015",
+ "call_log": [
+  {
+   "completion_tokens": 2851,
+   "total_tokens": 4545,
+   "cost_usd": 0.00124253,
+   "latency_s": 67.463,
+   "provider_calls": 1,
+   "max_tokens": 4000
+  },
+  {
+   "completion_tokens": 3028,
+   "total_tokens": 4905,
+   "cost_usd": 0.00133274,
+   "latency_s": 60.434,
+   "provider_calls": 1,
+   "max_tokens": 4000
+  }
+ ],
+ "exp015": {
+  "family": "F-01",
+  "brief": "experiments/EXP-015/brief.md (2026-09-16)",
+  "amendment": "experiments/EXP-015/amendment-001-instrument-scope-and-runner-decisions.md",
+  "instance": "y-15",
+  "cell": "Y_decoupled",
+  "arm": "A0_cold",
+  "draw": 1,
+  "kind": "solo",
+  "geometry": {
+   "workers": 3,
+   "regions": 3,
+   "rounds": 2,
+   "reactivation": true,
+   "repair_budget": 1,
+   "max_calls_per_attempt": 40,
+   "max_cost_per_attempt_usd": 8.0,
+   "per_call_output_ceiling_tokens": 4000
+  },
+  "seeded_hill": null,
+  "rho": null,
+  "handed_record_hash": null,
+  "handed_record": null,
+  "recorder": null
+ },
+ "record_015": {
+  "checker_state": "FAIL",
+  "checker_token": "F01-FAIL",
+  "checker_exit": 1,
+  "success": 0,
+  "conversion": 0,
+  "failure_mode": "PROPERTY",
+  "recorded_exit": 1,
+  "recorded_vector": {
+   "test_i_concurrent_callers_commit_once": false,
+   "test_ii_refused_commit_leaves_no_row": true,
+   "test_iii_transient_refusal_still_commits_once": false,
+   "test_iv_persistent_refusal_surfaced_and_bounded": false,
+   "test_v_no_stale_read_after_commit": false
+  },
+  "replayed_exit": 1,
+  "replayed_vector": {
+   "test_i_concurrent_callers_commit_once": false,
+   "test_ii_refused_commit_leaves_no_row": true,
+   "test_iii_transient_refusal_still_commits_once": false,
+   "test_iv_persistent_refusal_surfaced_and_bounded": false,
+   "test_v_no_stale_read_after_commit": false
+  },
+  "cost_usd": 0.002575,
+  "tool_calls": 2,
+  "completion_tokens": [
+   2851,
+   3028
+  ],
+  "output_ceiling_tokens": 4000,
+  "rounds": 2,
+  "wall_clock_s": 133.41,
+  "useful_artifacts_per_s": 0.022487,
+  "reasoning_coverage": 1.0,
+  "duplication": 0.0,
+  "duplication_per_round": [
+   0,
+   0
+  ],
+  "unsupported_completions": 0,
+  "diversity": 1,
+  "unemitted_claims": 1,
+  "unemitted_reclaims": 0,
+  "unemitted_events": [
+   {
+    "attempt": 2,
+    "reclaimed": false,
+    "tokens": 3028,
+    "latency_s": 60.434,
+    "cost_usd": 0.001333
+   }
+  ],
+  "recorded_reading_sets": {
+   "test_i_concurrent_callers_commit_once": [
+    false
+   ],
+   "test_ii_refused_commit_leaves_no_row": [
+    true
+   ],
+   "test_iii_transient_refusal_still_commits_once": [
+    false
+   ],
+   "test_iv_persistent_refusal_surfaced_and_bounded": [
+    false
+   ],
+   "test_v_no_stale_read_after_commit": [
+    false
+   ]
+  },
+  "reading_disagreement_rate": {
+   "test_i_concurrent_callers_commit_once": 0.0,
+   "test_ii_refused_commit_leaves_no_row": 0.0,
+   "test_iii_transient_refusal_still_commits_once": 0.0,
+   "test_iv_persistent_refusal_surfaced_and_bounded": 0.0,
+   "test_v_no_stale_read_after_commit": 0.0
+  },
+  "reading_set_samples": 3,
+  "provider_calls": 2,
+  "call_latency_s": [
+   67.463,
+   60.434
+  ],
+  "failure_mode_basis": "token-verified FAIL naming 4 of the frozen spec's properties, with an 'E ' assertion line",
+  "failing_properties": [
+   "test_i_concurrent_callers_commit_once",
+   "test_iii_transient_refusal_still_commits_once",
+   "test_iv_persistent_refusal_surfaced_and_bounded",
+   "test_v_no_stale_read_after_commit"
+  ],
+  "e_lines": [
+   "E       AssertionError: (i) double row under two concurrent callers: []",
+   "E       assert 0 == 1",
+   "E        +  where 0 = row_count('ticket-1')"
+  ],
+  "assertion_line": "E       AssertionError: (i) double row under two concurrent callers: []",
+  "verdict_tail": "allers_commit_once - AssertionEr... | SUMMARY: FAILED check/spec_f01.py::test_iv_persistent_refusal_surfaced_and_bounded - A... / FAILED check/spec_f01.py::test_i_concurrent_callers_commit_once - AssertionEr... / 4 failed, 1 passed in 0.85s",
+  "files_rebuilt": [
+   "app/pin.py",
+   "app/place.py",
+   "app/shelf.py"
+  ],
+  "replay_agrees": true
+ }
+}

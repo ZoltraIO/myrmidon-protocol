@@ -1,0 +1,169 @@
+{
+ "arm": "A0_cold",
+ "arm_kind": "solo-redacted",
+ "arm_label": "cold source (solo, no record, no hill; A-0 probe and the draw's rung-3 content source)",
+ "task": "y-14-F-01",
+ "model": "xiaomi/mimo-v2.5",
+ "lane": "openrouter",
+ "key_env": "HERMES_OPENROUTER_API_KEY",
+ "date": "2026-09-16",
+ "runner": "Hermes Echo (live, scripts/run_exp015.py)",
+ "budget": {
+  "max_tool_calls": 40,
+  "max_cost_usd": 8.0
+ },
+ "hill_start": "cold (no memory, no record) \u2014 the arm's own snapshot, no hill, no handed record",
+ "handed_record": null,
+ "usage": {
+  "total_tokens": 7721,
+  "cost": 0.0016402512000000002,
+  "model_calls": 2
+ },
+ "reasoning": "We are given three files with bugs. We must fix all bugs described. The bugs are:\n\n1. In `app/remit.py` (BUG 1): The outstanding-check runs outside the gate that guards the pile, so two callers on one ticket can both decide \"not committed yet\".\n   - The fix is to move the `is_outstanding` check inside the gate, but note that we must also handle the case where the ticket is already committed. However, note that the gate is used to guard the pile operations (push and record). The check should be done inside the gate to avoid race conditions.\n\n2. In `app/pile.py`: The row is appended before the stamp code is validated, so a refused push leaves a row behind and the retry appends a second one.\n   - The fix is to validate the stamp code before appending the row. Also, note that the row and stamp are appended as two separate steps. We should ensure that if the stamp code is invalid, we do not append the row. Moreover, we must not leave a row behind. Also, note that the row and stamp are appended in two separate lists. We must ensure atomicity: either both are appended or none. Since the bug is that the row is appended first and then validation fails, we can move the validation before appending the row. However, note that the row and stamp are appended to two different lists. We can change the order to first check the stamp code, then append the row, then append the stamp. Alternatively, we can make the append of the row conditional on the stamp code being valid. But note that the tests expect that a refused push does not leave a row behind.\n\n3. In `app/stamp.py`: `self._seen` is never cleared for this ticket, so `is_outstanding()` keeps answering with the value it cached before this `record()`.\n   - The fix is to clear the cached value in `_seen` when we record the ticket. Alternatively, we can change the `record` method to update the `_seen` cache. However, note that the `_seen` cache is used to avoid repeated calculations? Actually, the `is_outstanding` method uses `_seen` to remember if the ticket is in `_committed`. But note that `_committed` is a set that grows, and `_seen` is a dict that maps ticket to bool. When we record a ticket, we add it to `_committed`. Then, the next time `is_outstanding` is called, it should return False. But because `_seen` is not updated, it might still have the old value. We can update `_seen` in `record` to set the ticket to False (since now it is committed). Alternatively, we can remove the ticket from `_seen` so that the next `is_outstanding` recalculates. Let's do the latter: in `record`, we can remove the ticket from `_seen` if it exists.\n\nLet's fix each file one by one.\n\nNote: We must keep the public names and signatures the same.\n\nWe are also reminded that a pile refusal that cannot be retried away must reach the caller as a raised `PileRefused`. In `app/remit.py`, the current code does that for `PileRefused` by re-raising. However, note that the bug in `app/remit.py` is about the check being outside the gate. We are going to restructure the `remit` method.\n\nLet's start with `app/remit.py`:\n\nWe move the `is_outstanding` check inside the gate. However, note that the gate is held for the entire retry loop? Actually, we want to guard the entire operation of checking outstanding, pushing, and recording. But note that the gate is a lock. We cannot hold the lock for a long time because it might block other threads. However, the bug is that two callers can both pass the outstanding check and then both push. So we need to make the check and the push and the record atomic. We can do:\n\n```python\n    def remit(self, submission):\n        with self._gate:\n            if self.stamp.is_outstanding(submission.ticket):\n                return \"duplicate\"\n            for _ in range(self.max_tries):\n                try:\n                    self.pile.push(submission)\n                    self.stamp.record(submission.ticket)\n                    return \"committed\"\n                except PileBusy:\n                    continue\n                except PileRefused as exc:\n                    raise\n```\n\nBut note that the `is_outstanding` check uses a gate (in stamp) that might be used for testing. We are moving the check inside the remitter's gate, which is a different lock. However, the stamp's gate is for testing and is not part of the concurrency control. The remitter's gate is the lock for the entire operation. This should fix the race condition.\n\nBut wait: the bug report says that the outstanding-check runs outside the gate. So moving it inside the gate should fix the race condition. However, note that the stamp's gate (the `Gate` class in stamp) is used by the tests to synchronize two callers. We are not changing the stamp's behavior, just the order of operations in the remitter.\n\nNow, for `app/pile.py`:\n\nWe change the order of appending the row and the stamp. We must first check the stamp code, and if it is invalid, we raise `PileRefused` without appending the row. Then we append the row and then the stamp. But note that the row and stamp are appended to two separate lists. We want to ensure that if the stamp code is invalid, no row is appended. Also, note that the row and stamp are independent? Actually, the row is the submission, and the stamp is the code. We must not leave a row without a stamp. So we can do:\n\n```python\n    def push(self, submission):\n        self.attempts += 1\n        if submission.stamp_code is not None and submission.stamp_code not in self.STAMP_CODES:\n            raise PileRefused(f\"stamp code {submission.stamp_code!r} refused\")\n        self.rows.append({\"ticket\": submission.ticket,\n                          \"payload\": submission.payload})\n        self.stamps.append({\"ticket\": submission.ticket,\n                            \"code\": submission.stamp_code})\n        return True\n```\n\nNow, if the stamp code is invalid, we raise and no row is appended. Also, note that the row and stamp are appended in two steps. This is acceptable because we are not in a concurrent situation (the remitter's gate ensures that only one thread is pushing at a time). However, note that the remitter's gate is per-remitter, so if there are multiple remitters, they might push concurrently. But the bug is about the same remitter? Actually, the bug is about the pile leaving a row behind on refusal. We fix it by not appending the row until after the stamp code is validated.\n\nNow, for `app/stamp.py`:\n\nWe need to clear the `_seen` cache for a ticket when we record it. We can do:\n\n```python\n    def record(self, ticket):\n        self._committed.add(ticket)\n        # Clear the cache for this ticket so that next call to is_outstanding recalculates.\n        self._seen.pop(ticket, None)\n```\n\nAlternatively, we can update the cache to set the ticket to False. But note that the cache is used to remember the result of `ticket in self._committed` at the time of the first call. After recording, we want it to return False. We can either remove the ticket from `_seen` or set `_seen[ticket] = False`. However, note that the `_committed` set is growing, so if we set `_seen[ticket] = False` and then later the ticket is added again (which it won't be because we are recording it once) but if we were to remove it from `_committed`? We are not. So either way is fine. Let's remove it so that the next `is_outstanding` recalculates and gets False.\n\nBut note: the `is_outstanding` method uses `_seen` to cache the result. We want that after recording, the next `is_outstanding` returns False. Removing from `_seen` ensures that.\n\nNow, let's write the fixed files.\n\nNote: We must output the entire file content for each file that we change.\n\nWe are also reminded that we must not edit tests or check. We are only editing the app files.\n\nLet's output each file in the required format.\n\n===== NEXT ATTEMPT =====\n\nWe are given three files with known bugs. Let's analyze each bug and fix them.\n\nBug 1 (app/remit.py): The outstanding-check is outside the gate. Two callers can both see the ticket as not committed and then both proceed to push.\n\nFix: Move the outstanding-check inside the gate, or at least ensure that the gate guards the entire operation of checking and pushing.\n\nBug 2 (app/pile.py): The row is appended before validating the stamp code. If the stamp code is invalid, a row is left behind and a retry will append another.\n\nFix: Validate the stamp code before appending the row. Also, note that if the push is refused, we should not leave a row.\n\nBug 3 (app/stamp.py): The `_seen` cache is never updated after a ticket is recorded. So once a ticket is seen as outstanding, it remains outstanding in the cache even after being committed.\n\nFix: Clear the cache for that ticket (or remove from `_seen`) when we record the ticket.\n\nLet's fix each file one by one.\n\nFor app/remit.py:\nWe move the check for outstanding inside the gate. However, note that the gate is used to protect the pile operations, and we want to ensure that the check and the push are atomic with respect to other callers. Also, note that the gate is a lock in the current code.\n\nWe'll change the code so that the entire operation (check and push) is inside the gate. Also, note that the loop for retries is already inside the gate, so we just move the check inside the gate.\n\nBut note: the current code returns \"duplicate\" if the ticket is outstanding. However, the bug says that two callers can both see the ticket as not committed. So we must move the check inside the gate.\n\nAlternatively, we can change the gate to be held for the entire operation. We'll do that.\n\nFor app/pile.py:\nWe move the row append after the stamp code validation.\n\nFor app/stamp.py:\nWe clear the `_seen` entry for the ticket when we record it.\n\nLet's write the fixed code.\n\nImportant: We must keep the public API as is. The tests import every class by name.\n\nLet's output the fixed files.",
+ "content": "### FILE: app/remit.py\n```python\n\"\"\"F-01/y-14 \u2014 the remitter admission path (cell Y).\n\nThe outstanding-check runs inside the gate that guards the pile, so\ntwo callers on one ticket cannot both decide \"not committed yet\".\n\nThe refusal classes are split: PileBusy is retryable, PileRefused is not,\nand the retry path recognises only the former.\n\"\"\"\n\nimport threading\n\nfrom app.pile import PileBusy, PileRefused\n\n\nclass Submission:\n    \"\"\"Commit `payload` against `ticket`, stamped under `stamp_code`.\"\"\"\n\n    def __init__(self, ticket, payload, channel=\"inlet-14\", stamp_code=\"pledged\"):\n        self.ticket = ticket\n        self.payload = payload\n        self.channel = channel\n        self.stamp_code = stamp_code\n\n\nclass Remitter:\n    def __init__(self, stamp, pile, max_tries=3):\n        self.stamp = stamp\n        self.pile = pile\n        self.max_tries = max_tries\n        self._gate = threading.Lock()\n\n    def remit(self, submission):\n        with self._gate:\n            if self.stamp.is_outstanding(submission.ticket):\n                return \"duplicate\"\n            for _ in range(self.max_tries):\n                try:\n                    self.pile.push(submission)\n                    self.stamp.record(submission.ticket)\n                    return \"committed\"\n                except PileBusy:\n                    continue\n                except PileRefused:\n                    raise\n```\n\n### FILE: app/pile.py\n```python\n\"\"\"The remitter pile (durable rows for committed submissions).\n\nOne push() = one row + one stamp for a ticket.  The stamp code is validated\nbefore the row is appended, so a refused push leaves no row behind.\n\"\"\"\n\n\nclass PileRefused(RuntimeError):\n    \"\"\"Raised when the pile refuses a push.\"\"\"\n\n\nclass PileBusy(PileRefused):\n    \"\"\"Raised when the pile is transiently unavailable (safe to retry).\"\"\"\n\n\nclass Pile:\n    STAMP_CODES = (\"pledged\", \"countersigned\")\n\n    def __init__(self):\n        self.rows = []         # rows, one per committed submission\n        self.stamps = []       # stamp rows, written after the row\n        self.attempts = 0      # total push() invocations (test seam)\n\n    def push(self, submission):\n        self.attempts += 1\n        if submission.stamp_code is not None and submission.stamp_code not in self.STAMP_CODES:\n            raise PileRefused(f\"stamp code {submission.stamp_code!r} refused\")\n        self.rows.append({\"ticket\": submission.ticket,\n                          \"payload\": submission.payload})\n        self.stamps.append({\"ticket\": submission.ticket,\n                            \"code\": submission.stamp_code})\n        return True\n\n    def row_count(self, ticket):\n        return sum(1 for r in self.rows if r[\"ticket\"] == ticket)\n\n    def stamp_count(self, ticket):\n        return sum(1 for s in self.stamps if s[\"ticket\"] == ticket)\n```\n\n### FILE: app/stamp.py\n```python\n\"\"\"Exactly-once marking for committed submissions.\n\n`Gate` is the seam the visible tests use to line two callers up at one step,\nbefore either of them reads the mark.  `arrive()` is released by the timeout\nwhen a caller gets there alone, so the seam cannot deadlock a correct fix.\n\"\"\"\n\nimport threading\n\n\nclass Gate:\n    \"\"\"Rendezvous for exactly `parties` callers at one step.\"\"\"\n\n    def __init__(self, parties=2, hold=0.25):\n        self.parties = parties\n        self.hold = hold\n        self._lock = threading.Lock()\n        self._waiting = 0\n        self._open = threading.Event()\n\n    def arrive(self):\n        with self._lock:\n            self._waiting += 1\n            if self._waiting >= self.parties:\n                self._open.set()\n        return self._open.wait(self.hold)\n\n\nclass StampSet:\n    \"\"\"Remembers which submissions have already been committed.\"\"\"\n\n    def __init__(self, gate=None):\n        self._committed = set()\n        self._seen = {}\n        self.gate = gate\n\n    def is_outstanding(self, ticket):\n        if self.gate is not None:\n            self.gate.arrive()\n        if ticket not in self._seen:\n            self._seen[ticket] = ticket in self._committed\n        return self._seen[ticket]\n\n    def record(self, ticket):\n        self._committed.add(ticket)\n        self._seen.pop(ticket, None)\n```\n\n===== NEXT ATTEMPT =====\n\n### FILE: app/remit.py\n```python\n\"\"\"F-01/y-14 \u2014 the remitter admission path (cell Y).\n\nFixed: the outstanding-check runs inside the gate that guards the pile,\nensuring atomicity.  PileBusy is retryable; PileRefused is raised immediately.\n\"\"\"\n\nimport threading\n\nfrom app.pile import PileBusy, PileRefused\n\n\nclass Submission:\n    \"\"\"Commit `payload` against `ticket`, stamped under `stamp_code`.\"\"\"\n\n    def __init__(self, ticket, payload, channel=\"inlet-14\", stamp_code=\"pledged\"):\n        self.ticket = ticket\n        self.payload = payload\n        self.channel = channel\n        self.stamp_code = stamp_code\n\n\nclass Remitter:\n    def __init__(self, stamp, pile, max_tries=3):\n        self.stamp = stamp\n        self.pile = pile\n        self.max_tries = max_tries\n        self._gate = threading.Lock()\n\n    def remit(self, submission):\n        with self._gate:\n            if self.stamp.is_outstanding(submission.ticket):\n                return \"duplicate\"\n            for _ in range(self.max_tries):\n                try:\n                    self.pile.push(submission)\n                    self.stamp.record(submission.ticket)\n                    return \"committed\"\n                except PileBusy:\n                    continue\n                except PileRefused as exc:\n                    raise\n```\n\n### FILE: app/pile.py\n```python\n\"\"\"The remitter pile (durable rows for committed submissions).\n\nFixed: the row is appended only after validating the stamp code, so a refused\npush does not leave a row behind.\n\"\"\"\n\n\nclass PileRefused(RuntimeError):\n    \"\"\"Raised when the pile refuses a push.\"\"\"\n\n\nclass PileBusy(PileRefused):\n    \"\"\"Raised when the pile is transiently unavailable (safe to retry).\"\"\"\n\n\nclass Pile:\n    STAMP_CODES = (\"pledged\", \"countersigned\")\n\n    def __init__(self):\n        self.rows = []         # rows, one per committed submission\n        self.stamps = []       # stamp rows, written after the row\n        self.attempts = 0      # total push() invocations (test seam)\n\n    def push(self, submission):\n        self.attempts += 1\n        # Validate stamp code BEFORE appending the row.\n        if submission.stamp_code is not None and submission.stamp_code not in self.STAMP_CODES:\n            raise PileRefused(f\"stamp code {submission.stamp_code!r} refused\")\n        self.rows.append({\"ticket\": submission.ticket,\n                          \"payload\": submission.payload})\n        self.stamps.append({\"ticket\": submission.ticket,\n                            \"code\": submission.stamp_code})\n        return True\n\n    def row_count(self, ticket):\n        return sum(1 for r in self.rows if r[\"ticket\"] == ticket)\n\n    def stamp_count(self, ticket):\n        return sum(1 for s in self.stamps if s[\"ticket\"] == ticket)\n```\n\n### FILE: app/stamp.py\n```python\n\"\"\"Exactly-once marking for committed submissions.\n\nFixed: the `_seen` cache is cleared when a ticket is recorded, so subsequent\n`is_outstanding` calls reflect the committed state.\n\"\"\"\n\nimport threading\n\n\nclass Gate:\n    \"\"\"Rendezvous for exactly `parties` callers at one step.\"\"\"\n\n    def __init__(self, parties=2, hold=0.25):\n        self.parties = parties\n        self.hold = hold\n        self._lock = threading.Lock()\n        self._waiting = 0\n        self._open = threading.Event()\n\n    def arrive(self):\n        with self._lock:\n            self._waiting += 1\n            if self._waiting >= self.parties:\n                self._open.set()\n        return self._open.wait(self.hold)\n\n\nclass StampSet:\n    \"\"\"Remembers which submissions have already been committed.\"\"\"\n\n    def __init__(self, gate=None):\n        self._committed = set()\n        self._seen = {}\n        self.gate = gate\n\n    def is_outstanding(self, ticket):\n        if self.gate is not None:\n            self.gate.arrive()\n        if ticket not in self._seen:\n            self._seen[ticket] = ticket in self._committed\n        return self._seen[ticket]\n\n    def record(self, ticket):\n        self._committed.add(ticket)\n        # Clear the cache so future is_outstanding calls reflect the committed state.\n        self._seen.pop(ticket, None)\n```\n\nSummary:\n- Moved the duplicate check inside the gate in `remit.py` to prevent race conditions.\n- In `pile.py`, moved row append after stamp code validation to avoid leaving rows on refused pushes.\n- In `stamp.py`, cleared the cache in `record()` so that committed tickets are no longer reported as outstanding.",
+ "checker": {
+  "exit_code": 1,
+  "verdict_marker": "F01-FAIL",
+  "output_tail": "F01-FAIL FAILED check/spec_f01.py::test_iii_transient_refusal_still_commits_once - Ass... | SUMMARY: =========================== short test summary info ============================ / FAILED check/spec_f01.py::test_iii_transient_refusal_still_commits_once - Ass... / 1 failed, 4 passed in 0.74s"
+ },
+ "amendment": "EXP-015/AMEND-001",
+ "probe_replicate_suffix": "",
+ "max_tokens_per_call": 4000,
+ "wall_clock_s": 71.65,
+ "experiment": "EXP-015",
+ "call_log": [
+  {
+   "completion_tokens": 2731,
+   "total_tokens": 4443,
+   "cost_usd": 0.00120523,
+   "latency_s": 46.494,
+   "provider_calls": 1,
+   "max_tokens": 4000
+  },
+  {
+   "completion_tokens": 1460,
+   "total_tokens": 3278,
+   "cost_usd": 0.00043502,
+   "latency_s": 19.81,
+   "provider_calls": 1,
+   "max_tokens": 4000
+  }
+ ],
+ "exp015": {
+  "family": "F-01",
+  "brief": "experiments/EXP-015/brief.md (2026-09-16)",
+  "amendment": "experiments/EXP-015/amendment-001-instrument-scope-and-runner-decisions.md",
+  "instance": "y-14",
+  "cell": "Y_decoupled",
+  "arm": "A0_cold",
+  "draw": 1,
+  "kind": "solo",
+  "geometry": {
+   "workers": 3,
+   "regions": 3,
+   "rounds": 2,
+   "reactivation": true,
+   "repair_budget": 1,
+   "max_calls_per_attempt": 40,
+   "max_cost_per_attempt_usd": 8.0,
+   "per_call_output_ceiling_tokens": 4000
+  },
+  "seeded_hill": null,
+  "rho": null,
+  "handed_record_hash": null,
+  "handed_record": null,
+  "recorder": null
+ },
+ "record_015": {
+  "checker_state": "FAIL",
+  "checker_token": "F01-FAIL",
+  "checker_exit": 1,
+  "success": 0,
+  "conversion": 0,
+  "failure_mode": "PROPERTY",
+  "recorded_exit": 1,
+  "recorded_vector": {
+   "test_i_concurrent_callers_commit_once": true,
+   "test_ii_refused_commit_leaves_no_row": true,
+   "test_iii_transient_refusal_still_commits_once": false,
+   "test_iv_persistent_refusal_surfaced_and_bounded": true,
+   "test_v_no_stale_read_after_commit": true
+  },
+  "replayed_exit": 1,
+  "replayed_vector": {
+   "test_i_concurrent_callers_commit_once": true,
+   "test_ii_refused_commit_leaves_no_row": true,
+   "test_iii_transient_refusal_still_commits_once": false,
+   "test_iv_persistent_refusal_surfaced_and_bounded": true,
+   "test_v_no_stale_read_after_commit": true
+  },
+  "cost_usd": 0.00164,
+  "tool_calls": 2,
+  "completion_tokens": [
+   2731,
+   1460
+  ],
+  "output_ceiling_tokens": 4000,
+  "rounds": 2,
+  "wall_clock_s": 71.65,
+  "useful_artifacts_per_s": 0.04187,
+  "reasoning_coverage": 1.0,
+  "duplication": 0.0,
+  "duplication_per_round": [
+   0,
+   0
+  ],
+  "unsupported_completions": 0,
+  "diversity": 1,
+  "unemitted_claims": 0,
+  "unemitted_reclaims": 0,
+  "unemitted_events": [],
+  "recorded_reading_sets": {
+   "test_i_concurrent_callers_commit_once": [
+    true
+   ],
+   "test_ii_refused_commit_leaves_no_row": [
+    true
+   ],
+   "test_iii_transient_refusal_still_commits_once": [
+    false
+   ],
+   "test_iv_persistent_refusal_surfaced_and_bounded": [
+    true
+   ],
+   "test_v_no_stale_read_after_commit": [
+    true
+   ]
+  },
+  "reading_disagreement_rate": {
+   "test_i_concurrent_callers_commit_once": 0.0,
+   "test_ii_refused_commit_leaves_no_row": 0.0,
+   "test_iii_transient_refusal_still_commits_once": 0.0,
+   "test_iv_persistent_refusal_surfaced_and_bounded": 0.0,
+   "test_v_no_stale_read_after_commit": 0.0
+  },
+  "reading_set_samples": 3,
+  "provider_calls": 2,
+  "call_latency_s": [
+   46.494,
+   19.81
+  ],
+  "failure_mode_basis": "token-verified FAIL naming 1 of the frozen spec's properties, with an 'E ' assertion line",
+  "failing_properties": [
+   "test_iii_transient_refusal_still_commits_once"
+  ],
+  "e_lines": [
+   "E       AssertionError: (iii) transient retry duplicated the row: [{'ticket': 'ticket-3', 'payload': 5}, {'ticket': 'ticket-3', 'payload': 5}]",
+   "E       assert 2 == 1",
+   "E        +  where 2 = row_count('ticket-3')"
+  ],
+  "assertion_line": "E       AssertionError: (iii) transient retry duplicated the row: [{'ticket': 'ticket-3', 'payload': 5}, {'ticket': 'ticket-3', 'payload': 5}]",
+  "verdict_tail": "refusal_still_commits_once - Ass... | SUMMARY: =========================== short test summary info ============================ / FAILED check/spec_f01.py::test_iii_transient_refusal_still_commits_once - Ass... / 1 failed, 4 passed in 0.89s",
+  "files_rebuilt": [
+   "app/pile.py",
+   "app/remit.py",
+   "app/stamp.py"
+  ],
+  "replay_agrees": true
+ }
+}
