@@ -4,7 +4,7 @@
 
 ## Isolation contract
 
-- **Outer monorepo** (`Echo_Swarm_Codebase/.git`) stays locked. Pushes to `origin` (PepBunny/Echo_Swarm) never include hill worktrees.
+- **Outer monorepo** (`Echo_Swarm_Codebase/.git`) stays locked. Pushes to `origin` (ZoltraIO/Echo_Swarm) never include hill worktrees.
 - **Inner lab** (`hermes/myrmidon-protocol/.git`) owns the evolution. `git push` inside this directory only pushes the lab — to `myrmidon-lab` remote when configured, or to no remote at all.
 - **Hills** are lab-only worktrees: `hermes/myrmidon-protocol/hills/hill-v07` (branch `hill/v07`, few MB) and `hermes/myrmidon-protocol/hills/hill-v08`, not monorepo worktrees (which would be 13G each).
 
